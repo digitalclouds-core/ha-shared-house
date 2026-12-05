@@ -46,6 +46,7 @@ class Member:
     home_from: date | None = None
     changeover_chores: tuple[Chore, ...] = ()
     unit: str = ""
+    unit_name: str | None = None
 
     def is_home(self, week_start: date) -> bool:
         if self.residency == "always" or self.home_from is None:
@@ -62,7 +63,8 @@ class Unit:
 
     @property
     def name(self) -> str:
-        return " & ".join(m.name for m in self.members)
+        named = next((m.unit_name for m in self.members if m.unit_name), None)
+        return named or " & ".join(m.name for m in self.members)
 
     def is_home(self, week_start: date) -> bool:
         return any(m.is_home(week_start) for m in self.members)
@@ -311,6 +313,7 @@ def parse_members(raw: Any, default_changeover: Any = None) -> tuple[Member, ...
             Member(
                 id=member_id,
                 unit=_ident(m.get("unit") or member_id, f"{where} unit"),
+                unit_name=str(m["unit_name"]) if m.get("unit_name") else None,
                 name=name,
                 person=str(person) if person else None,
                 residency=residency,

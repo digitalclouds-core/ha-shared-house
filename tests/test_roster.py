@@ -180,3 +180,8 @@ def test_changeover_prefixed_in_shared_unit():
 def test_unit_cannot_hijack_member_id():
     with pytest.raises(RosterError, match="another member"):
         parse_members([{"name": "A", "unit": "b"}, {"name": "B", "unit": "c"}])
+
+
+def test_unit_name():
+    members = [{"name": "A", "unit": "kids", "unit_name": "The Big Kids"}, {"name": "B", "unit": "kids"}]
+    assert House(ANCHOR, parse_members(members), ()).units[0].name == "The Big Kids"

@@ -18,10 +18,11 @@ The setup asks for a name and the date the first roster week starts. Weeks begin
 ```yaml
 - name: Alex
   person: person.alex
-  unit: parents          # same unit = one shared chore list, one turn in the rotation
+  unit: big_kids          # same unit = one shared chore list, one turn in the rotation
+  unit_name: The Big Kids # optional; defaults to "Alex & Sam"
 - name: Sam
   person: person.sam
-  unit: parents
+  unit: big_kids
 - name: Riley
   person: person.riley
   residency: alternate_weeks
