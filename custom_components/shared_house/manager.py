@@ -206,7 +206,7 @@ class HouseManager:
             "id": unit.id,
             "name": unit.name,
             "members": [self._member_payload(m.id) for m in unit.members],
-            "persons": [m.person for m in unit.members if m.person],
+            "persons": [m.person for m in unit.members if m.person and m.notify],
         }
 
     def _event(self, unit_id: str, spec: ItemSpec) -> dict[str, Any]:

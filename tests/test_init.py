@@ -19,7 +19,7 @@ from custom_components.shared_house.const import (
 
 MEMBERS = [
     {"name": "Jake", "person": "person.jake", "unit": "parents"},
-    {"name": "Tanya", "unit": "parents"},
+    {"name": "Tanya", "person": "person.tanya", "unit": "parents", "notify": False},
     {"name": "Noah", "residency": "alternate_weeks", "home_from": "2026-12-07"},
 ]
 

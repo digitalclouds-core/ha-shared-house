@@ -31,7 +31,7 @@ class GroupAssignee(SharedHouseEntity, SensorEntity):
         self._attr_native_value = unit.name if unit else None
         self._attr_extra_state_attributes = {
             "unit_id": unit.id if unit else None,
-            "persons": [m.person for m in unit.members if m.person] if unit else [],
+            "persons": [m.person for m in unit.members if m.person and m.notify] if unit else [],
             "week_start": self.manager.week_start.isoformat(),
             "chores": [c.name for c in self.chore_group.chores],
         }

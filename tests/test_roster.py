@@ -139,6 +139,7 @@ def test_weekday_due():
         ([{"name": "A"}, {"name": "a"}], "duplicate"),
         ([{"name": "A", "person": "sensor.x"}], "person"),
         ([{"name": "A", "residency": "sometimes"}], "residency"),
+        ([{"name": "A", "notify": "no"}], "true or false"),
     ],
 )
 def test_member_validation(members, message):

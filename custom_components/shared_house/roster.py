@@ -47,6 +47,7 @@ class Member:
     changeover_chores: tuple[Chore, ...] = ()
     unit: str = ""
     unit_name: str | None = None
+    notify: bool = True
 
     def is_home(self, week_start: date) -> bool:
         if self.residency == "always" or self.home_from is None:
@@ -314,6 +315,7 @@ def parse_members(raw: Any, default_changeover: Any = None) -> tuple[Member, ...
                 id=member_id,
                 unit=_ident(m.get("unit") or member_id, f"{where} unit"),
                 unit_name=str(m["unit_name"]) if m.get("unit_name") else None,
+                notify=_bool(m.get("notify", True), f"{where} notify"),
                 name=name,
                 person=str(person) if person else None,
                 residency=residency,
@@ -327,6 +329,12 @@ def parse_members(raw: Any, default_changeover: Any = None) -> tuple[Member, ...
         if m.unit != m.id and m.unit in ids and next(o for o in members if o.id == m.unit).unit != m.unit:
             raise RosterError(f"member '{m.name}': unit '{m.unit}' is another member's id")
     return tuple(members)
+
+
+def _bool(value: Any, where: str) -> bool:
+    if isinstance(value, bool):
+        return value
+    raise RosterError(f"{where}: must be true or false")
 
 
 def _slug(name: str) -> str:

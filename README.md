@@ -23,6 +23,7 @@ The setup asks for a name and the date the first roster week starts. Weeks begin
 - name: Sam
   person: person.sam
   unit: big_kids
+  notify: false           # shares the list, but reminders go to Alex
 - name: Riley
   person: person.riley
   residency: alternate_weeks
@@ -60,7 +61,7 @@ The setup asks for a name and the date the first roster week starts. Weeks begin
 
 ## Events
 
-`shared_house_chore_completed`, `shared_house_chore_reopened`, `shared_house_chore_overdue`, `shared_house_week_started`. Chore events carry `unit` (`id`, `name`, `members`, `persons`), `chore`, `group`, `summary`, `due` and, when completed, `completed_by`.
+`shared_house_chore_completed`, `shared_house_chore_reopened`, `shared_house_chore_overdue`, `shared_house_week_started`. Chore events carry `unit` (`id`, `name`, `members`, and `persons`, the people to notify, which leaves out members with `notify: false`), `chore`, `group`, `summary`, `due` and, when completed, `completed_by`.
 
 ```yaml
 # Nudge whoever is late

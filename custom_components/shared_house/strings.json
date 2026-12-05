@@ -22,7 +22,7 @@
       },
       "members": {
         "title": "Members",
-        "description": "List of members. Each: name, optional id, person (person.*), unit (members with the same unit share one chore list and take turns as one, e.g. a couple), unit_name (optional display name for the unit), residency (always | alternate_weeks), home_from (YYYY-MM-DD, a week start when they are home), optional changeover_chores.",
+        "description": "List of members. Each: name, optional id, person (person.*), unit (members with the same unit share one chore list and take turns as one, e.g. a couple), unit_name (optional display name for the unit), notify (false to leave them out of the unit's persons, so reminders skip them), residency (always | alternate_weeks), home_from (YYYY-MM-DD, a week start when they are home), optional changeover_chores.",
         "data": {
           "members": "Members"
         }
