@@ -1,0 +1,58 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Shared House",
+        "description": "The roster week starts on this date's weekday. Use a part-time resident's changeover day.",
+        "data": { "name": "Name", "week_anchor": "First roster week starts" }
+      }
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "menu_options": { "members": "Members", "groups": "Chore groups", "settings": "Settings" }
+      },
+      "members": {
+        "title": "Members",
+        "description": "List of members. Each: name, optional id, person (person.*), residency (always | alternate_weeks), home_from (YYYY-MM-DD, a week start when they are home), optional changeover_chores.",
+        "data": { "members": "Members" }
+      },
+      "groups": {
+        "title": "Chore groups",
+        "description": "Groups rotate weekly between members at home. Each: name, optional id, weight (relative effort), chores. Each chore: name, optional id, frequency (daily | weekly | as_needed), due (HH:MM), weekday (mon–sun, weekly only), done.",
+        "data": { "groups": "Chore groups" }
+      },
+      "settings": {
+        "title": "Settings",
+        "data": { "week_anchor": "First roster week starts", "changeover_chores": "Default changeover chores" }
+      }
+    },
+    "error": { "invalid": "{error}" }
+  },
+  "entity": {
+    "todo": { "chores": { "name": "{member} chores" } },
+    "sensor": { "assignee": { "name": "{group}" } },
+    "binary_sensor": { "in_residence": { "name": "{member} home this week" } }
+  },
+  "services": {
+    "complete_chore": {
+      "name": "Complete chore",
+      "description": "Marks today's open item for a chore as done, crediting whoever called it.",
+      "fields": {
+        "chore": { "name": "Chore", "description": "Chore id, e.g. unload." },
+        "member": { "name": "Member", "description": "Only this member's item." },
+        "config_entry_id": { "name": "House", "description": "Only this Shared House." }
+      }
+    },
+    "swap": {
+      "name": "Swap",
+      "description": "Swaps two members' chore groups for the current week.",
+      "fields": {
+        "member_a": { "name": "Member A", "description": "Member id." },
+        "member_b": { "name": "Member B", "description": "Member id." },
+        "config_entry_id": { "name": "House", "description": "Only this Shared House." }
+      }
+    }
+  }
+}

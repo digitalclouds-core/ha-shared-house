@@ -1,0 +1,290 @@
+"""Pure roster logic: residency, rotation and the chore items each member owes."""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass, field
+from datetime import date, time, timedelta
+from typing import Any
+
+FREQUENCIES = ("daily", "weekly", "as_needed")
+RESIDENCIES = ("always", "alternate_weeks")
+WEEKDAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
+_ID = re.compile(r"^[a-z0-9_]+$")
+MAX_WEEKS_SCANNED = 1040
+
+
+class RosterError(ValueError):
+    """Invalid roster configuration."""
+
+
+@dataclass(frozen=True)
+class Chore:
+    id: str
+    name: str
+    frequency: str = "weekly"
+    due_time: time | None = None
+    weekday: int | None = None
+    done: str = ""
+
+
+@dataclass(frozen=True)
+class Group:
+    id: str
+    name: str
+    weight: int = 1
+    chores: tuple[Chore, ...] = ()
+
+
+@dataclass(frozen=True)
+class Member:
+    id: str
+    name: str
+    person: str | None = None
+    residency: str = "always"
+    home_from: date | None = None
+    changeover_chores: tuple[Chore, ...] = ()
+
+    def is_home(self, week_start: date) -> bool:
+        if self.residency == "always" or self.home_from is None:
+            return True
+        return ((week_start - self.home_from).days // 7) % 2 == 0
+
+
+@dataclass(frozen=True)
+class ItemSpec:
+    uid: str
+    summary: str
+    due_date: date
+    due_time: time | None
+    description: str
+    group_id: str
+    chore_id: str
+
+
+@dataclass(frozen=True)
+class House:
+    week_anchor: date
+    members: tuple[Member, ...] = ()
+    groups: tuple[Group, ...] = ()
+    _member_index: dict[str, Member] = field(default_factory=dict, compare=False, repr=False)
+
+    def __post_init__(self) -> None:
+        self._member_index.update({m.id: m for m in self.members})
+
+    def member(self, member_id: str) -> Member | None:
+        return self._member_index.get(member_id)
+
+    def week_start(self, day: date) -> date:
+        return self.week_anchor + timedelta(days=((day - self.week_anchor).days // 7) * 7)
+
+    def present(self, week_start: date) -> tuple[str, ...]:
+        return tuple(m.id for m in self.members if m.is_home(week_start))
+
+    def rotation_offset(self, week_start: date) -> int:
+        """Prior weeks since the anchor with the same members at home."""
+        target = self.present(week_start)
+        weeks = min((week_start - self.week_anchor).days // 7, MAX_WEEKS_SCANNED)
+        return sum(self.present(week_start - timedelta(weeks=i)) == target for i in range(1, weeks + 1))
+
+    def assignments(self, week_start: date, swaps: Iterable[tuple[str, str]] = ()) -> dict[str, str]:
+        """Map group id to member id for the week."""
+        present = self.present(week_start)
+        if not present:
+            return {}
+        k = self.rotation_offset(week_start) % len(present)
+        order = present[-k:] + present[:-k] if k else present
+        rank = {m: i for i, m in enumerate(order)}
+        load = dict.fromkeys(order, 0)
+        result: dict[str, str] = {}
+        for group in sorted(self.groups, key=lambda g: -g.weight):
+            who = min(order, key=lambda m: (load[m], rank[m]))
+            result[group.id] = who
+            load[who] += group.weight
+        for a, b in swaps:
+            for gid, who in result.items():
+                if who == a:
+                    result[gid] = b
+                elif who == b:
+                    result[gid] = a
+        return result
+
+    def items_for(self, member_id: str, today: date, assignments: Mapping[str, str]) -> list[ItemSpec]:
+        member = self.member(member_id)
+        if member is None:
+            return []
+        ws = self.week_start(today)
+        items: list[ItemSpec] = []
+        for group in self.groups:
+            if assignments.get(group.id) != member_id:
+                continue
+            for chore in group.chores:
+                if chore.frequency == "daily":
+                    items.append(_spec(f"{ws}:{group.id}:{chore.id}:{today}", chore, today, group.id))
+                elif chore.frequency == "weekly":
+                    due = ws + timedelta(days=6 if chore.weekday is None else (chore.weekday - ws.weekday()) % 7)
+                    items.append(_spec(f"{ws}:{group.id}:{chore.id}", chore, due, group.id))
+        last_day = ws + timedelta(days=6)
+        if (
+            member.changeover_chores
+            and today == last_day
+            and member.is_home(ws)
+            and not member.is_home(ws + timedelta(weeks=1))
+        ):
+            items.extend(_spec(f"{ws}:changeover:{c.id}", c, last_day, "changeover") for c in member.changeover_chores)
+        return sorted(items, key=lambda i: (i.due_date, i.due_time or time.max))
+
+    def duties_for(self, member_id: str, assignments: Mapping[str, str]) -> list[str]:
+        return [
+            c.name
+            for g in self.groups
+            if assignments.get(g.id) == member_id
+            for c in g.chores
+            if c.frequency == "as_needed"
+        ]
+
+
+def _spec(uid: str, chore: Chore, due: date, group_id: str) -> ItemSpec:
+    return ItemSpec(uid, chore.name, due, chore.due_time, chore.done, group_id, chore.id)
+
+
+# --- parsing -----------------------------------------------------------------
+
+
+def _req(raw: Mapping[str, Any], key: str, where: str) -> Any:
+    if raw.get(key) in (None, ""):
+        raise RosterError(f"{where}: '{key}' is required")
+    return raw[key]
+
+
+def _ident(value: Any, where: str) -> str:
+    value = str(value)
+    if not _ID.match(value):
+        raise RosterError(f"{where}: id '{value}' must be lowercase letters, digits or _")
+    return value
+
+
+def _time(value: Any, where: str) -> time | None:
+    if value in (None, ""):
+        return None
+    if isinstance(value, time):
+        return value
+    try:
+        return time.fromisoformat(str(value))
+    except ValueError as err:
+        raise RosterError(f"{where}: due '{value}' is not HH:MM") from err
+
+
+def _date(value: Any, where: str) -> date:
+    if isinstance(value, date):
+        return value
+    try:
+        return date.fromisoformat(str(value))
+    except ValueError as err:
+        raise RosterError(f"{where}: '{value}' is not YYYY-MM-DD") from err
+
+
+def _unique(ids: list[str], where: str) -> None:
+    dupes = {i for i in ids if ids.count(i) > 1}
+    if dupes:
+        raise RosterError(f"{where}: duplicate id {', '.join(sorted(dupes))}")
+
+
+def parse_chore(raw: Mapping[str, Any], where: str) -> Chore:
+    if not isinstance(raw, Mapping):
+        raise RosterError(f"{where}: expected a mapping")
+    name = str(_req(raw, "name", where))
+    where = f"{where} '{name}'"
+    freq = raw.get("frequency", "weekly")
+    if freq not in FREQUENCIES:
+        raise RosterError(f"{where}: frequency must be one of {', '.join(FREQUENCIES)}")
+    weekday = raw.get("weekday")
+    if weekday is not None:
+        if str(weekday).lower()[:3] not in WEEKDAYS:
+            raise RosterError(f"{where}: weekday must be one of {', '.join(WEEKDAYS)}")
+        weekday = WEEKDAYS.index(str(weekday).lower()[:3])
+    return Chore(
+        id=_ident(raw.get("id") or _slug(name), where),
+        name=name,
+        frequency=freq,
+        due_time=_time(raw.get("due"), where),
+        weekday=weekday,
+        done=str(raw.get("done") or ""),
+    )
+
+
+def parse_chores(raw: Any, where: str) -> tuple[Chore, ...]:
+    if raw in (None, ""):
+        return ()
+    if not isinstance(raw, list):
+        raise RosterError(f"{where}: chores must be a list")
+    chores = tuple(parse_chore(c, f"{where} chore {i + 1}") for i, c in enumerate(raw))
+    _unique([c.id for c in chores], f"{where} chores")
+    return chores
+
+
+def parse_groups(raw: Any) -> tuple[Group, ...]:
+    if not isinstance(raw, list):
+        raise RosterError("groups must be a list")
+    groups = []
+    for i, g in enumerate(raw):
+        if not isinstance(g, Mapping):
+            raise RosterError(f"group {i + 1}: expected a mapping")
+        name = str(_req(g, "name", f"group {i + 1}"))
+        where = f"group '{name}'"
+        try:
+            weight = int(g.get("weight", 1))
+        except (TypeError, ValueError) as err:
+            raise RosterError(f"{where}: weight must be a whole number") from err
+        if weight < 1:
+            raise RosterError(f"{where}: weight must be 1 or more")
+        groups.append(
+            Group(
+                id=_ident(g.get("id") or _slug(name), where),
+                name=name,
+                weight=weight,
+                chores=parse_chores(g.get("chores"), where),
+            )
+        )
+    _unique([g.id for g in groups], "groups")
+    return tuple(groups)
+
+
+def parse_members(raw: Any, default_changeover: Any = None) -> tuple[Member, ...]:
+    if not isinstance(raw, list):
+        raise RosterError("members must be a list")
+    members = []
+    for i, m in enumerate(raw):
+        if not isinstance(m, Mapping):
+            raise RosterError(f"member {i + 1}: expected a mapping")
+        name = str(_req(m, "name", f"member {i + 1}"))
+        where = f"member '{name}'"
+        residency = m.get("residency", "always")
+        if residency not in RESIDENCIES:
+            raise RosterError(f"{where}: residency must be one of {', '.join(RESIDENCIES)}")
+        home_from = None
+        if residency == "alternate_weeks":
+            home_from = _date(_req(m, "home_from", where), f"{where} home_from")
+        person = m.get("person")
+        if person and not str(person).startswith("person."):
+            raise RosterError(f"{where}: person must be a person.* entity")
+        changeover = m.get("changeover_chores")
+        if changeover is None and residency == "alternate_weeks":
+            changeover = default_changeover
+        members.append(
+            Member(
+                id=_ident(m.get("id") or _slug(name), where),
+                name=name,
+                person=str(person) if person else None,
+                residency=residency,
+                home_from=home_from,
+                changeover_chores=parse_chores(changeover, f"{where} changeover"),
+            )
+        )
+    _unique([m.id for m in members], "members")
+    return tuple(members)
+
+
+def _slug(name: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "_", name.lower()).strip("_") or "item"

@@ -1,0 +1,93 @@
+"""Shared House: chore roster for a household with part-time residents."""
+
+from __future__ import annotations
+
+import probatio as vol
+from homeassistant.config_entries import ConfigEntry
+from homeassistant.const import Platform
+from homeassistant.core import HomeAssistant, ServiceCall, callback
+from homeassistant.exceptions import ConfigEntryError, ServiceValidationError
+from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers.typing import ConfigType
+
+from .const import DOMAIN, SERVICE_COMPLETE_CHORE, SERVICE_SWAP
+from .manager import HouseManager
+from .roster import RosterError
+
+PLATFORMS = [Platform.BINARY_SENSOR, Platform.SENSOR, Platform.TODO]
+CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
+
+type SharedHouseConfigEntry = ConfigEntry[HouseManager]
+
+COMPLETE_SCHEMA = vol.Schema(
+    {
+        vol.Required("chore"): cv.string,
+        vol.Optional("member"): cv.string,
+        vol.Optional("config_entry_id"): cv.string,
+    }
+)
+SWAP_SCHEMA = vol.Schema(
+    {
+        vol.Required("member_a"): cv.string,
+        vol.Required("member_b"): cv.string,
+        vol.Optional("config_entry_id"): cv.string,
+    }
+)
+
+
+async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
+    _register_services(hass)
+    return True
+
+
+async def async_setup_entry(hass: HomeAssistant, entry: SharedHouseConfigEntry) -> bool:
+    try:
+        manager = HouseManager(hass, entry)
+    except RosterError as err:
+        raise ConfigEntryError(str(err)) from err
+    await manager.async_setup()
+    entry.runtime_data = manager
+    entry.async_on_unload(entry.add_update_listener(_reload))
+    await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    return True
+
+
+async def async_unload_entry(hass: HomeAssistant, entry: SharedHouseConfigEntry) -> bool:
+    return await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+
+
+async def _reload(hass: HomeAssistant, entry: SharedHouseConfigEntry) -> None:
+    await hass.config_entries.async_reload(entry.entry_id)
+
+
+def _managers(hass: HomeAssistant, entry_id: str | None) -> list[HouseManager]:
+    entries = [e for e in hass.config_entries.async_loaded_entries(DOMAIN) if entry_id in (None, e.entry_id)]
+    if not entries:
+        raise ServiceValidationError("No loaded Shared House matches")
+    return [e.runtime_data for e in entries]
+
+
+@callback
+def _register_services(hass: HomeAssistant) -> None:
+    async def complete_chore(call: ServiceCall) -> None:
+        chore, member = call.data["chore"], call.data.get("member")
+        for manager in _managers(hass, call.data.get("config_entry_id")):
+            candidates = manager.open_items(chore)
+            if member:
+                candidates = [c for c in candidates if c.member_id == member]
+            if candidates:
+                first = min(candidates, key=lambda c: manager.due_datetime(c.spec))
+                manager.async_set_done(first.member_id, first.spec.uid, True, call.context)
+                return
+        raise ServiceValidationError(f"No open '{chore}' chore today")
+
+    async def swap(call: ServiceCall) -> None:
+        a, b = call.data["member_a"], call.data["member_b"]
+        for manager in _managers(hass, call.data.get("config_entry_id")):
+            if manager.house.member(a) and manager.house.member(b):
+                manager.async_swap(a, b)
+                return
+        raise ServiceValidationError(f"Unknown member '{a}' or '{b}'")
+
+    hass.services.async_register(DOMAIN, SERVICE_COMPLETE_CHORE, complete_chore, COMPLETE_SCHEMA)
+    hass.services.async_register(DOMAIN, SERVICE_SWAP, swap, SWAP_SCHEMA)

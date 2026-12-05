@@ -1,0 +1,144 @@
+from collections import Counter
+from datetime import date, timedelta
+
+import pytest
+
+from custom_components.shared_house.const import DEFAULT_CHANGEOVER, DEFAULT_GROUPS
+from custom_components.shared_house.roster import House, RosterError, parse_groups, parse_members
+
+ANCHOR = date(2026, 12, 7)
+
+
+def house(lucas: bool = False) -> House:
+    members = [
+        {"name": "Jake"},
+        {"name": "Tanya"},
+        {"name": "Noah", "residency": "alternate_weeks", "home_from": "2026-12-07"},
+    ]
+    if lucas:
+        members.append({"name": "Lucas"})
+    return House(ANCHOR, parse_members(members, DEFAULT_CHANGEOVER), parse_groups(DEFAULT_GROUPS))
+
+
+def week(n: int) -> date:
+    return ANCHOR + timedelta(weeks=n)
+
+
+def test_residency_alternates():
+    h = house()
+    assert [h.present(week(i)) for i in range(3)] == [
+        ("jake", "tanya", "noah"),
+        ("jake", "tanya"),
+        ("jake", "tanya", "noah"),
+    ]
+
+
+def test_week_start_any_day():
+    h = house()
+    assert h.week_start(date(2026, 12, 13)) == ANCHOR
+    assert h.week_start(date(2026, 12, 14)) == week(1)
+    assert h.week_start(date(2026, 12, 6)) == week(-1)
+
+
+def test_three_way_rotation_cycles_kitchen():
+    h = house()
+    kitchen = [h.assignments(week(i))["kitchen"] for i in (0, 2, 4, 6)]
+    assert kitchen == ["jake", "noah", "tanya", "jake"]
+
+
+def test_everyone_gets_one_group_on_noah_weeks():
+    for i in range(0, 12, 2):
+        assert sorted(house().assignments(week(i)).values()) == ["jake", "noah", "tanya"]
+
+
+def test_two_way_week_balances_by_weight():
+    h = house()
+    for i in (1, 3, 5):
+        a = h.assignments(week(i))
+        others = {a["bathrooms_bins"], a["floors_linen_pet"]}
+        assert len(others) == 1 and a["kitchen"] not in others
+
+
+def test_kitchen_alternates_on_two_way_weeks():
+    h = house()
+    assert [h.assignments(week(i))["kitchen"] for i in (1, 3, 5)] == ["jake", "tanya", "jake"]
+
+
+def test_long_run_is_fair():
+    h = house()
+    load = Counter()
+    weights = {g.id: g.weight for g in h.groups}
+    for i in range(0, 24, 2):
+        for gid, who in h.assignments(week(i)).items():
+            load[who] += weights[gid]
+    assert len(set(load.values())) == 1
+
+
+def test_four_way_with_lucas():
+    a = house(lucas=True).assignments(week(0))
+    assert set(a.values()) <= {"jake", "tanya", "noah", "lucas"} and len(a) == 3
+
+
+def test_swap():
+    h = house()
+    base = h.assignments(week(0))
+    swapped = h.assignments(week(0), [("jake", "noah")])
+    assert swapped["kitchen"] == base["floors_linen_pet"] and swapped["floors_linen_pet"] == base["kitchen"]
+
+
+def test_items_daily_today_only_weekly_whole_week():
+    h = house()
+    a = h.assignments(week(0))
+    kitchen = a["kitchen"]
+    items = h.items_for(kitchen, date(2026, 12, 9), a)
+    daily = [i for i in items if i.chore_id in ("unload", "sink_check")]
+    assert {i.due_date for i in daily} == {date(2026, 12, 9)}
+    assert all(i.due_date == date(2026, 12, 13) for i in items if i.chore_id == "fridge")
+    assert not any(i.chore_id == "run" for i in items)
+    assert h.duties_for(kitchen, a) == ["Run the dishwasher when it's full"]
+
+
+def test_uids_stable_within_day_and_week():
+    h = house()
+    a = h.assignments(week(0))
+    mon = {i.uid for i in h.items_for(a["kitchen"], date(2026, 12, 7), a)}
+    tue = {i.uid for i in h.items_for(a["kitchen"], date(2026, 12, 8), a)}
+    shared = mon & tue
+    assert shared and all(":" in u and u.count(":") == 2 for u in shared)
+
+
+def test_changeover_only_last_day_of_home_week():
+    h = house()
+    a = h.assignments(week(0))
+    last = h.items_for("noah", date(2026, 12, 13), a)
+    assert [i.chore_id for i in last if i.group_id == "changeover"] == ["room", "fridge", "dishwasher"]
+    assert not any(i.group_id == "changeover" for i in h.items_for("noah", date(2026, 12, 12), a))
+    assert not any(i.group_id == "changeover" for i in h.items_for("jake", date(2026, 12, 13), a))
+
+
+def test_weekday_due():
+    groups = parse_groups([{"name": "Bins", "chores": [{"name": "Bins out", "weekday": "tue"}]}])
+    h = House(ANCHOR, parse_members([{"name": "Jake"}]), groups)
+    (item,) = h.items_for("jake", ANCHOR, h.assignments(ANCHOR))
+    assert item.due_date == date(2026, 12, 8)
+
+
+@pytest.mark.parametrize(
+    ("members", "message"),
+    [
+        ([{"name": "A", "residency": "alternate_weeks"}], "home_from"),
+        ([{"name": "A"}, {"name": "a"}], "duplicate"),
+        ([{"name": "A", "person": "sensor.x"}], "person"),
+        ([{"name": "A", "residency": "sometimes"}], "residency"),
+    ],
+)
+def test_member_validation(members, message):
+    with pytest.raises(RosterError, match=message):
+        parse_members(members)
+
+
+def test_group_validation():
+    with pytest.raises(RosterError, match="frequency"):
+        parse_groups([{"name": "G", "chores": [{"name": "x", "frequency": "hourly"}]}])
+    with pytest.raises(RosterError, match="HH:MM"):
+        parse_groups([{"name": "G", "chores": [{"name": "x", "due": "9am"}]}])

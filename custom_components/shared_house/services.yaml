@@ -1,0 +1,31 @@
+complete_chore:
+  fields:
+    chore:
+      required: true
+      example: unload
+      selector:
+        text:
+    member:
+      example: noah
+      selector:
+        text:
+    config_entry_id:
+      selector:
+        config_entry:
+          integration: shared_house
+swap:
+  fields:
+    member_a:
+      required: true
+      example: jake
+      selector:
+        text:
+    member_b:
+      required: true
+      example: noah
+      selector:
+        text:
+    config_entry_id:
+      selector:
+        config_entry:
+          integration: shared_house

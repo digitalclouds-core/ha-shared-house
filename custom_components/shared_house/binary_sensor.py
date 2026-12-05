@@ -1,0 +1,39 @@
+"""Whether each member is in residence this roster week."""
+
+from __future__ import annotations
+
+from datetime import timedelta
+
+from homeassistant.components.binary_sensor import BinarySensorEntity
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
+
+from . import SharedHouseConfigEntry
+from .entity import SharedHouseEntity
+from .roster import Member
+
+
+async def async_setup_entry(
+    hass: HomeAssistant, entry: SharedHouseConfigEntry, async_add_entities: AddConfigEntryEntitiesCallback
+) -> None:
+    manager = entry.runtime_data
+    async_add_entities(InResidence(manager, m) for m in manager.house.members)
+
+
+class InResidence(SharedHouseEntity, BinarySensorEntity):
+    _attr_translation_key = "in_residence"
+
+    def __init__(self, manager, member: Member) -> None:
+        super().__init__(manager, f"{member.id}_in_residence")
+        self.member = member
+        self._attr_translation_placeholders = {"member": member.name}
+
+    def _update_attrs(self) -> None:
+        ws = self.manager.week_start
+        self._attr_is_on = self.member.is_home(ws)
+        self._attr_extra_state_attributes = {
+            "week_start": ws.isoformat(),
+            "home_next_week": self.member.is_home(ws + timedelta(weeks=1)),
+            "groups": self.manager.groups_of(self.member.id),
+            "duties": self.manager.house.duties_for(self.member.id, self.manager.assignments),
+        }

@@ -1,0 +1,13 @@
+{
+  "domain": "shared_house",
+  "name": "Shared House",
+  "codeowners": ["@jdotcole"],
+  "config_flow": true,
+  "dependencies": ["person"],
+  "documentation": "https://github.com/jdotcole/ha-shared-house",
+  "integration_type": "service",
+  "iot_class": "calculated",
+  "issue_tracker": "https://github.com/jdotcole/ha-shared-house/issues",
+  "requirements": [],
+  "version": "0.1.0"
+}
