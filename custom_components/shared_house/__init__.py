@@ -22,14 +22,14 @@ type SharedHouseConfigEntry = ConfigEntry[HouseManager]
 COMPLETE_SCHEMA = vol.Schema(
     {
         vol.Required("chore"): cv.string,
-        vol.Optional("member"): cv.string,
+        vol.Optional("unit"): cv.string,
         vol.Optional("config_entry_id"): cv.string,
     }
 )
 SWAP_SCHEMA = vol.Schema(
     {
-        vol.Required("member_a"): cv.string,
-        vol.Required("member_b"): cv.string,
+        vol.Required("unit_a"): cv.string,
+        vol.Required("unit_b"): cv.string,
         vol.Optional("config_entry_id"): cv.string,
     }
 )
@@ -70,24 +70,26 @@ def _managers(hass: HomeAssistant, entry_id: str | None) -> list[HouseManager]:
 @callback
 def _register_services(hass: HomeAssistant) -> None:
     async def complete_chore(call: ServiceCall) -> None:
-        chore, member = call.data["chore"], call.data.get("member")
+        chore, who = call.data["chore"], call.data.get("unit")
         for manager in _managers(hass, call.data.get("config_entry_id")):
             candidates = manager.open_items(chore)
-            if member:
-                candidates = [c for c in candidates if c.member_id == member]
+            if who:
+                unit = manager.house.unit_of(who)
+                candidates = [c for c in candidates if unit and c.unit_id == unit.id]
             if candidates:
                 first = min(candidates, key=lambda c: manager.due_datetime(c.spec))
-                manager.async_set_done(first.member_id, first.spec.uid, True, call.context)
+                manager.async_set_done(first.unit_id, first.spec.uid, True, call.context)
                 return
         raise ServiceValidationError(f"No open '{chore}' chore today")
 
     async def swap(call: ServiceCall) -> None:
-        a, b = call.data["member_a"], call.data["member_b"]
+        a, b = call.data["unit_a"], call.data["unit_b"]
         for manager in _managers(hass, call.data.get("config_entry_id")):
-            if manager.house.member(a) and manager.house.member(b):
-                manager.async_swap(a, b)
+            ua, ub = manager.house.unit_of(a), manager.house.unit_of(b)
+            if ua and ub and ua != ub:
+                manager.async_swap(ua.id, ub.id)
                 return
-        raise ServiceValidationError(f"Unknown member '{a}' or '{b}'")
+        raise ServiceValidationError(f"'{a}' and '{b}' must be two different members or units")
 
     hass.services.async_register(DOMAIN, SERVICE_COMPLETE_CHORE, complete_chore, COMPLETE_SCHEMA)
     hass.services.async_register(DOMAIN, SERVICE_SWAP, swap, SWAP_SCHEMA)

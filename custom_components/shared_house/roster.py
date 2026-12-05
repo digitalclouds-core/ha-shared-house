@@ -45,11 +45,27 @@ class Member:
     residency: str = "always"
     home_from: date | None = None
     changeover_chores: tuple[Chore, ...] = ()
+    unit: str = ""
 
     def is_home(self, week_start: date) -> bool:
         if self.residency == "always" or self.home_from is None:
             return True
         return ((week_start - self.home_from).days // 7) % 2 == 0
+
+
+@dataclass(frozen=True)
+class Unit:
+    """Members who share one chore list and take turns as one."""
+
+    id: str
+    members: tuple[Member, ...]
+
+    @property
+    def name(self) -> str:
+        return " & ".join(m.name for m in self.members)
+
+    def is_home(self, week_start: date) -> bool:
+        return any(m.is_home(week_start) for m in self.members)
 
 
 @dataclass(frozen=True)
@@ -68,19 +84,32 @@ class House:
     week_anchor: date
     members: tuple[Member, ...] = ()
     groups: tuple[Group, ...] = ()
-    _member_index: dict[str, Member] = field(default_factory=dict, compare=False, repr=False)
+    units: tuple[Unit, ...] = field(init=False, compare=False, repr=False)
 
     def __post_init__(self) -> None:
-        self._member_index.update({m.id: m for m in self.members})
+        grouped: dict[str, list[Member]] = {}
+        for m in self.members:
+            grouped.setdefault(m.unit or m.id, []).append(m)
+        object.__setattr__(self, "units", tuple(Unit(uid, tuple(ms)) for uid, ms in grouped.items()))
 
     def member(self, member_id: str) -> Member | None:
-        return self._member_index.get(member_id)
+        return next((m for m in self.members if m.id == member_id), None)
+
+    def unit(self, unit_id: str) -> Unit | None:
+        return next((u for u in self.units if u.id == unit_id), None)
+
+    def unit_of(self, member_or_unit: str) -> Unit | None:
+        """Resolve a unit id, or the unit a member id belongs to."""
+        if unit := self.unit(member_or_unit):
+            return unit
+        member = self.member(member_or_unit)
+        return self.unit(member.unit or member.id) if member else None
 
     def week_start(self, day: date) -> date:
         return self.week_anchor + timedelta(days=((day - self.week_anchor).days // 7) * 7)
 
     def present(self, week_start: date) -> tuple[str, ...]:
-        return tuple(m.id for m in self.members if m.is_home(week_start))
+        return tuple(u.id for u in self.units if u.is_home(week_start))
 
     def rotation_offset(self, week_start: date) -> int:
         """Prior weeks since the anchor with the same members at home."""
@@ -89,7 +118,7 @@ class House:
         return sum(self.present(week_start - timedelta(weeks=i)) == target for i in range(1, weeks + 1))
 
     def assignments(self, week_start: date, swaps: Iterable[tuple[str, str]] = ()) -> dict[str, str]:
-        """Map group id to member id for the week."""
+        """Map group id to unit id for the week."""
         present = self.present(week_start)
         if not present:
             return {}
@@ -110,43 +139,48 @@ class House:
                     result[gid] = a
         return result
 
-    def items_for(self, member_id: str, today: date, assignments: Mapping[str, str]) -> list[ItemSpec]:
-        member = self.member(member_id)
-        if member is None:
+    def items_for(self, unit_id: str, today: date, assignments: Mapping[str, str]) -> list[ItemSpec]:
+        unit = self.unit(unit_id)
+        if unit is None:
             return []
         ws = self.week_start(today)
         items: list[ItemSpec] = []
         for group in self.groups:
-            if assignments.get(group.id) != member_id:
+            if assignments.get(group.id) != unit_id:
                 continue
             for chore in group.chores:
                 if chore.frequency == "daily":
                     items.append(_spec(f"{ws}:{group.id}:{chore.id}:{today}", chore, today, group.id))
                 elif chore.frequency == "weekly":
-                    due = ws + timedelta(days=6 if chore.weekday is None else (chore.weekday - ws.weekday()) % 7)
-                    items.append(_spec(f"{ws}:{group.id}:{chore.id}", chore, due, group.id))
+                    offset = 6 if chore.weekday is None else (chore.weekday - ws.weekday()) % 7
+                    items.append(_spec(f"{ws}:{group.id}:{chore.id}", chore, ws + timedelta(days=offset), group.id))
         last_day = ws + timedelta(days=6)
-        if (
-            member.changeover_chores
-            and today == last_day
-            and member.is_home(ws)
-            and not member.is_home(ws + timedelta(weeks=1))
-        ):
-            items.extend(_spec(f"{ws}:changeover:{c.id}", c, last_day, "changeover") for c in member.changeover_chores)
+        for member in unit.members:
+            if (
+                member.changeover_chores
+                and today == last_day
+                and member.is_home(ws)
+                and not member.is_home(ws + timedelta(weeks=1))
+            ):
+                prefix = f"{member.name}: " if len(unit.members) > 1 else ""
+                items.extend(
+                    _spec(f"{ws}:changeover:{member.id}:{c.id}", c, last_day, "changeover", prefix)
+                    for c in member.changeover_chores
+                )
         return sorted(items, key=lambda i: (i.due_date, i.due_time or time.max))
 
-    def duties_for(self, member_id: str, assignments: Mapping[str, str]) -> list[str]:
+    def duties_for(self, unit_id: str, assignments: Mapping[str, str]) -> list[str]:
         return [
             c.name
             for g in self.groups
-            if assignments.get(g.id) == member_id
+            if assignments.get(g.id) == unit_id
             for c in g.chores
             if c.frequency == "as_needed"
         ]
 
 
-def _spec(uid: str, chore: Chore, due: date, group_id: str) -> ItemSpec:
-    return ItemSpec(uid, chore.name, due, chore.due_time, chore.done, group_id, chore.id)
+def _spec(uid: str, chore: Chore, due: date, group_id: str, prefix: str = "") -> ItemSpec:
+    return ItemSpec(uid, prefix + chore.name, due, chore.due_time, chore.done, group_id, chore.id)
 
 
 # --- parsing -----------------------------------------------------------------
@@ -272,9 +306,11 @@ def parse_members(raw: Any, default_changeover: Any = None) -> tuple[Member, ...
         changeover = m.get("changeover_chores")
         if changeover is None and residency == "alternate_weeks":
             changeover = default_changeover
+        member_id = _ident(m.get("id") or _slug(name), where)
         members.append(
             Member(
-                id=_ident(m.get("id") or _slug(name), where),
+                id=member_id,
+                unit=_ident(m.get("unit") or member_id, f"{where} unit"),
                 name=name,
                 person=str(person) if person else None,
                 residency=residency,
@@ -283,6 +319,10 @@ def parse_members(raw: Any, default_changeover: Any = None) -> tuple[Member, ...
             )
         )
     _unique([m.id for m in members], "members")
+    ids = {m.id for m in members}
+    for m in members:
+        if m.unit != m.id and m.unit in ids and next(o for o in members if o.id == m.unit).unit != m.unit:
+            raise RosterError(f"member '{m.name}': unit '{m.unit}' is another member's id")
     return tuple(members)
 
 

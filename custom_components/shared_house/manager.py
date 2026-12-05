@@ -42,7 +42,7 @@ def build_house(entry: ConfigEntry) -> House:
 
 @dataclass(frozen=True)
 class OpenItem:
-    member_id: str
+    unit_id: str
     spec: ItemSpec
 
 
@@ -98,7 +98,7 @@ class HouseManager:
         self.week_start = self.house.week_start(self.today)
         swaps = [tuple(p) for p in self._data["swaps"].get(self.week_start.isoformat(), [])]
         self.assignments = self.house.assignments(self.week_start, swaps)
-        self.items = {m.id: self.house.items_for(m.id, self.today, self.assignments) for m in self.house.members}
+        self.items = {u.id: self.house.items_for(u.id, self.today, self.assignments) for u in self.house.units}
         if fire_events and self._data["last_week"] != self.week_start.isoformat():
             self._data["last_week"] = self.week_start.isoformat()
             self._prune()
@@ -107,7 +107,7 @@ class HouseManager:
                 EVENT_WEEK_STARTED,
                 {
                     "week_start": self.week_start.isoformat(),
-                    "assignments": {g.id: self._member_payload(self.assignments.get(g.id)) for g in self.house.groups},
+                    "assignments": {g.id: self._unit_payload(self.assignments.get(g.id)) for g in self.house.groups},
                 },
             )
 
@@ -115,7 +115,7 @@ class HouseManager:
     def _check_overdue(self, end_of_day: bool) -> None:
         now = dt_util.now()
         fired = False
-        for member_id, specs in self.items.items():
+        for unit_id, specs in self.items.items():
             for spec in specs:
                 if self.is_done(spec.uid) or spec.uid in self._data["overdue"]:
                     continue
@@ -123,7 +123,7 @@ class HouseManager:
                 if (spec.due_time and now >= due) or (end_of_day and not spec.due_time and spec.due_date <= self.today):
                     self._data["overdue"][spec.uid] = now.isoformat()
                     fired = True
-                    self.hass.bus.async_fire(EVENT_CHORE_OVERDUE, self._event(member_id, spec))
+                    self.hass.bus.async_fire(EVENT_CHORE_OVERDUE, self._event(unit_id, spec))
         if fired:
             self._save()
 
@@ -145,8 +145,8 @@ class HouseManager:
     def group_name(self, group_id: str) -> str:
         return next((g.name for g in self.house.groups if g.id == group_id), "Changeover")
 
-    def groups_of(self, member_id: str) -> list[str]:
-        return [g.name for g in self.house.groups if self.assignments.get(g.id) == member_id]
+    def groups_of(self, unit_id: str) -> list[str]:
+        return [g.name for g in self.house.groups if self.assignments.get(g.id) == unit_id]
 
     def member_for_user(self, user_id: str | None) -> str | None:
         if not user_id:
@@ -159,8 +159,8 @@ class HouseManager:
 
     def open_items(self, chore_id: str) -> list[OpenItem]:
         return [
-            OpenItem(member_id, spec)
-            for member_id, specs in self.items.items()
+            OpenItem(unit_id, spec)
+            for unit_id, specs in self.items.items()
             for spec in specs
             if spec.chore_id == chore_id and not self.is_done(spec.uid)
         ]
@@ -168,17 +168,17 @@ class HouseManager:
     # --- commands ----------------------------------------------------------
 
     @callback
-    def async_set_done(self, member_id: str, uid: str, done: bool, context: Context | None = None) -> None:
-        spec = next((s for s in self.items.get(member_id, []) if s.uid == uid), None)
+    def async_set_done(self, unit_id: str, uid: str, done: bool, context: Context | None = None) -> None:
+        spec = next((s for s in self.items.get(unit_id, []) if s.uid == uid), None)
         if spec is None or done == self.is_done(uid):
             return
-        by = self.member_for_user(context.user_id if context else None) or member_id
+        by = self.member_for_user(context.user_id if context else None)
         if done:
-            self._data["completions"][uid] = {"member": member_id, "by": by, "at": dt_util.now().isoformat()}
+            self._data["completions"][uid] = {"unit": unit_id, "by": by, "at": dt_util.now().isoformat()}
         else:
             self._data["completions"].pop(uid, None)
         self._save()
-        payload = self._event(member_id, spec) | {"completed_by": self._member_payload(by)}
+        payload = self._event(unit_id, spec) | {"completed_by": self._member_payload(by)}
         self.hass.bus.async_fire(EVENT_CHORE_COMPLETED if done else EVENT_CHORE_REOPENED, payload, context=context)
         self._notify()
 
@@ -198,10 +198,21 @@ class HouseManager:
             return None
         return {"id": member.id, "name": member.name, "person": member.person}
 
-    def _event(self, member_id: str, spec: ItemSpec) -> dict[str, Any]:
+    def _unit_payload(self, unit_id: str | None) -> dict[str, Any] | None:
+        unit = self.house.unit(unit_id) if unit_id else None
+        if unit is None:
+            return None
+        return {
+            "id": unit.id,
+            "name": unit.name,
+            "members": [self._member_payload(m.id) for m in unit.members],
+            "persons": [m.person for m in unit.members if m.person],
+        }
+
+    def _event(self, unit_id: str, spec: ItemSpec) -> dict[str, Any]:
         return {
             "entry_id": self.entry.entry_id,
-            "member": self._member_payload(member_id),
+            "unit": self._unit_payload(unit_id),
             "group": spec.group_id,
             "group_name": self.group_name(spec.group_id),
             "chore": spec.chore_id,

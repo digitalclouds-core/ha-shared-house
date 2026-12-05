@@ -3,7 +3,7 @@ from datetime import datetime
 import pytest
 from freezegun.api import FrozenDateTimeFactory
 from homeassistant.components.todo import DOMAIN as TODO_DOMAIN
-from homeassistant.core import HomeAssistant
+from homeassistant.core import Context, HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.util import dt as dt_util
@@ -18,8 +18,8 @@ from custom_components.shared_house.const import (
 )
 
 MEMBERS = [
-    {"name": "Jake", "person": "person.jake"},
-    {"name": "Tanya"},
+    {"name": "Jake", "person": "person.jake", "unit": "parents"},
+    {"name": "Tanya", "unit": "parents"},
     {"name": "Noah", "residency": "alternate_weeks", "home_from": "2026-12-07"},
 ]
 
@@ -46,29 +46,43 @@ async def entry(hass: HomeAssistant, freezer: FrozenDateTimeFactory) -> MockConf
 
 
 async def test_entities(hass: HomeAssistant, entry) -> None:
-    assert hass.states.get("sensor.home_kitchen").state == "Jake"
+    assert hass.states.get("sensor.home_kitchen").state == "Jake & Tanya"
+    assert hass.states.get("sensor.home_bathrooms_bins").state == "Noah"
     assert hass.states.get("sensor.home_floors_linen_pet").state == "Noah"
     assert hass.states.get("binary_sensor.home_noah_home_this_week").state == "on"
-    jake = hass.states.get("todo.home_jake_chores")
-    assert int(jake.state) == 5  # unload, sink check, fridge, surfaces, filter
+    assert hass.states.get("binary_sensor.home_tanya_home_this_week").attributes["groups"] == ["Kitchen"]
+    assert (
+        int(hass.states.get("todo.home_jake_tanya_chores").state) == 5
+    )  # unload, sink check, fridge, surfaces, filter
+    assert hass.states.get("todo.home_jake_chores") is None
 
 
-async def test_complete_via_todo_and_service(hass: HomeAssistant, entry) -> None:
+async def test_complete_via_todo_and_service(hass: HomeAssistant, entry, hass_admin_user) -> None:
+    hass.states.async_set("person.jake", "home", {"user_id": hass_admin_user.id})
     events = async_capture_events(hass, EVENT_CHORE_COMPLETED)
     items = await hass.services.async_call(
-        TODO_DOMAIN, "get_items", {"entity_id": "todo.home_jake_chores"}, blocking=True, return_response=True
+        TODO_DOMAIN, "get_items", {"entity_id": "todo.home_jake_tanya_chores"}, blocking=True, return_response=True
     )
-    unload = next(i for i in items["todo.home_jake_chores"]["items"] if i["summary"] == "Unload the dishwasher")
+    unload = next(i for i in items["todo.home_jake_tanya_chores"]["items"] if i["summary"] == "Unload the dishwasher")
     await hass.services.async_call(
         TODO_DOMAIN,
         "update_item",
-        {"entity_id": "todo.home_jake_chores", "item": unload["uid"], "status": "completed"},
+        {"entity_id": "todo.home_jake_tanya_chores", "item": unload["uid"], "status": "completed"},
         blocking=True,
     )
-    assert int(hass.states.get("todo.home_jake_chores").state) == 4
-    await hass.services.async_call(DOMAIN, "complete_chore", {"chore": "sink_check"}, blocking=True)
-    assert int(hass.states.get("todo.home_jake_chores").state) == 3
+    assert int(hass.states.get("todo.home_jake_tanya_chores").state) == 4
+    await hass.services.async_call(
+        DOMAIN,
+        "complete_chore",
+        {"chore": "sink_check", "unit": "tanya"},
+        blocking=True,
+        context=Context(user_id=hass_admin_user.id),
+    )
+    assert int(hass.states.get("todo.home_jake_tanya_chores").state) == 3
     assert [e.data["chore"] for e in events] == ["unload", "sink_check"]
+    assert events[0].data["completed_by"] is None
+    assert events[1].data["completed_by"]["id"] == "jake"
+    assert events[1].data["unit"]["persons"] == ["person.jake"]
     with pytest.raises(ServiceValidationError):
         await hass.services.async_call(DOMAIN, "complete_chore", {"chore": "unload"}, blocking=True)
 
@@ -85,13 +99,15 @@ async def test_overdue_event(hass: HomeAssistant, entry, freezer: FrozenDateTime
 
 
 async def test_week_rollover_and_swap(hass: HomeAssistant, entry, freezer: FrozenDateTimeFactory) -> None:
-    await hass.services.async_call(DOMAIN, "swap", {"member_a": "jake", "member_b": "noah"}, blocking=True)
+    await hass.services.async_call(DOMAIN, "swap", {"unit_a": "tanya", "unit_b": "noah"}, blocking=True)
     assert hass.states.get("sensor.home_kitchen").state == "Noah"
+    assert hass.states.get("sensor.home_bathrooms_bins").state == "Jake & Tanya"
     freezer.move_to(datetime(2026, 12, 14, 0, 0, 5, tzinfo=dt_util.get_time_zone("Australia/Brisbane")))
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
     assert hass.states.get("binary_sensor.home_noah_home_this_week").state == "off"
-    assert hass.states.get("sensor.home_kitchen").state == "Jake"
+    assert hass.states.get("sensor.home_kitchen").state == "Jake & Tanya"
+    assert hass.states.get("sensor.home_bathrooms_bins").state == "Jake & Tanya"
 
 
 async def test_config_and_options_flow(hass: HomeAssistant, entry) -> None:

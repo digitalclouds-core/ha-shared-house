@@ -23,15 +23,15 @@ class GroupAssignee(SharedHouseEntity, SensorEntity):
 
     def __init__(self, manager, group: Group) -> None:
         super().__init__(manager, f"group_{group.id}")
-        self.group = group
+        self.chore_group = group
         self._attr_translation_placeholders = {"group": group.name}
 
     def _update_attrs(self) -> None:
-        member = self.manager.house.member(self.manager.assignments.get(self.group.id, ""))
-        self._attr_native_value = member.name if member else None
+        unit = self.manager.house.unit(self.manager.assignments.get(self.chore_group.id, ""))
+        self._attr_native_value = unit.name if unit else None
         self._attr_extra_state_attributes = {
-            "member_id": member.id if member else None,
-            "person": member.person if member else None,
+            "unit_id": unit.id if unit else None,
+            "persons": [m.person for m in unit.members if m.person] if unit else [],
             "week_start": self.manager.week_start.isoformat(),
-            "chores": [c.name for c in self.group.chores],
+            "chores": [c.name for c in self.chore_group.chores],
         }

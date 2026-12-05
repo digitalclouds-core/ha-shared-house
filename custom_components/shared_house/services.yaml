@@ -5,7 +5,7 @@ complete_chore:
       example: unload
       selector:
         text:
-    member:
+    unit:
       example: noah
       selector:
         text:
@@ -15,12 +15,12 @@ complete_chore:
           integration: shared_house
 swap:
   fields:
-    member_a:
+    unit_a:
       required: true
-      example: jake
+      example: parents
       selector:
         text:
-    member_b:
+    unit_b:
       required: true
       example: noah
       selector:

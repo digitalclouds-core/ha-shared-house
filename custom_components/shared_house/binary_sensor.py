@@ -34,6 +34,7 @@ class InResidence(SharedHouseEntity, BinarySensorEntity):
         self._attr_extra_state_attributes = {
             "week_start": ws.isoformat(),
             "home_next_week": self.member.is_home(ws + timedelta(weeks=1)),
-            "groups": self.manager.groups_of(self.member.id),
-            "duties": self.manager.house.duties_for(self.member.id, self.manager.assignments),
+            "unit": self.member.unit,
+            "groups": self.manager.groups_of(self.member.unit),
+            "duties": self.manager.house.duties_for(self.member.unit, self.manager.assignments),
         }

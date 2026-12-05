@@ -20,6 +20,15 @@ def house(lucas: bool = False) -> House:
     return House(ANCHOR, parse_members(members, DEFAULT_CHANGEOVER), parse_groups(DEFAULT_GROUPS))
 
 
+def couple() -> House:
+    members = [
+        {"name": "Jake", "unit": "parents"},
+        {"name": "Tanya", "unit": "parents"},
+        {"name": "Noah", "residency": "alternate_weeks", "home_from": "2026-12-07"},
+    ]
+    return House(ANCHOR, parse_members(members, DEFAULT_CHANGEOVER), parse_groups(DEFAULT_GROUPS))
+
+
 def week(n: int) -> date:
     return ANCHOR + timedelta(weeks=n)
 
@@ -142,3 +151,32 @@ def test_group_validation():
         parse_groups([{"name": "G", "chores": [{"name": "x", "frequency": "hourly"}]}])
     with pytest.raises(RosterError, match="HH:MM"):
         parse_groups([{"name": "G", "chores": [{"name": "x", "due": "9am"}]}])
+
+
+def test_unit_shares_one_turn():
+    h = couple()
+    assert [u.id for u in h.units] == ["parents", "noah"] and h.units[0].name == "Jake & Tanya"
+    on = h.assignments(week(0))
+    assert on["kitchen"] == "parents" and on["bathrooms_bins"] == on["floors_linen_pet"] == "noah"
+    assert set(h.assignments(week(1)).values()) == {"parents"}
+    assert h.assignments(week(2))["kitchen"] == "noah"
+
+
+def test_unit_of_resolves_members():
+    h = couple()
+    assert h.unit_of("tanya").id == "parents" and h.unit_of("parents").id == "parents" and h.unit_of("x") is None
+
+
+def test_changeover_prefixed_in_shared_unit():
+    members = [
+        {"name": "Lucas", "unit": "lucas"},
+        {"name": "Mia", "unit": "lucas", "residency": "alternate_weeks", "home_from": "2026-12-07"},
+    ]
+    h = House(ANCHOR, parse_members(members, DEFAULT_CHANGEOVER), parse_groups(DEFAULT_GROUPS))
+    items = h.items_for("lucas", date(2026, 12, 13), h.assignments(week(0)))
+    assert any(i.summary.startswith("Mia: ") for i in items if i.group_id == "changeover")
+
+
+def test_unit_cannot_hijack_member_id():
+    with pytest.raises(RosterError, match="another member"):
+        parse_members([{"name": "A", "unit": "b"}, {"name": "B", "unit": "c"}])
