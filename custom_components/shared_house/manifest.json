@@ -4,10 +4,10 @@
   "codeowners": ["@jdotcole"],
   "config_flow": true,
   "dependencies": ["person"],
-  "documentation": "https://github.com/jdotcole/ha-shared-house",
+  "documentation": "https://github.com/digitalclouds-core/ha-shared-house",
   "integration_type": "service",
   "iot_class": "calculated",
-  "issue_tracker": "https://github.com/jdotcole/ha-shared-house/issues",
+  "issue_tracker": "https://github.com/digitalclouds-core/ha-shared-house/issues",
   "requirements": [],
   "version": "0.1.0"
 }
