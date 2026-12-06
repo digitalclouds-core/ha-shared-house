@@ -135,14 +135,23 @@ def build_entry(entry: ConfigEntry) -> tuple[House, ReminderSettings]:
     return build(opts[CONF_WEEK_ANCHOR], opts.get(CONF_REMINDERS), entry_pairs(entry))
 
 
+def subentry_title(kind: str, data: Mapping[str, Any]) -> str:
+    """Prefixed so the integration page's alphabetical list keeps groups and members together."""
+    if kind == SUB_MEMBER:
+        return f"Member · {data['name']}"
+    return f"Chore group · {'Changeover day' if data.get(CHANGEOVER) else data['name']}"
+
+
+def _subentry(kind: str, data: dict[str, Any]) -> ConfigSubentryData:
+    return {"subentry_type": kind, "title": subentry_title(kind, data), "unique_id": data["id"], "data": data}
+
+
 def member_subentry(m: Mapping[str, Any]) -> ConfigSubentryData:
-    data = dict(m) | {"id": m.get("id") or _slug(str(m["name"]))}
-    return {"subentry_type": SUB_MEMBER, "title": str(m["name"]), "unique_id": data["id"], "data": data}
+    return _subentry(SUB_MEMBER, dict(m) | {"id": m.get("id") or _slug(str(m["name"]))})
 
 
 def group_subentry(data: Mapping[str, Any]) -> ConfigSubentryData:
-    title = "Changeover day" if data.get(CHANGEOVER) else str(data["name"])
-    return {"subentry_type": SUB_GROUP, "title": title, "unique_id": data["id"], "data": dict(data)}
+    return _subentry(SUB_GROUP, dict(data))
 
 
 def changeover_group(chores: Iterable[Mapping[str, Any]]) -> dict[str, Any]:

@@ -40,6 +40,7 @@ from .model import (
     SUB_GROUP,
     SUB_MEMBER,
     subentries_from_v1,
+    subentry_title,
     validate,
 )
 from .reminders import DEFAULT_REMINDERS, parse_reminders
@@ -91,7 +92,7 @@ def _unit_options(entry: ConfigEntry, exclude_member: str | None = None) -> list
 
 
 class SharedHouseConfigFlow(ConfigFlow, domain=DOMAIN):
-    VERSION = 3
+    VERSION = 4
 
     async def async_step_user(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         if user_input is not None:
@@ -202,7 +203,7 @@ class _Flow(ConfigSubentryFlow):
         return await self.async_step_user()
 
     def _title(self) -> str:
-        return self._data["name"]
+        return subentry_title(self.kind, self._data)
 
     def _unique_id(self) -> str:
         return self._data["id"]
@@ -287,9 +288,6 @@ class GroupFlow(_Flow):
     @property
     def _changeover(self) -> bool:
         return bool(self._data.get(CHANGEOVER))
-
-    def _title(self) -> str:
-        return "Changeover day" if self._changeover else self._data["name"]
 
     def _details_schema(self) -> vol.Schema:
         owners = [SelectOptionDict(value=ROTATES, label="Rotates between everyone")] + _unit_options(self._get_entry())

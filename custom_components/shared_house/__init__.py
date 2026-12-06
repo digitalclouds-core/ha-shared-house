@@ -10,6 +10,7 @@ from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant, ServiceCall, callback
 from homeassistant.exceptions import ConfigEntryError, ServiceValidationError
 from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.typing import ConfigType
 
 from .const import (
@@ -26,7 +27,7 @@ from .const import (
     SERVICE_SWAP,
 )
 from .manager import HouseManager
-from .model import fold_v2, group_subentry, subentries_from_v1
+from .model import fold_v2, group_subentry, subentries_from_v1, subentry_title
 from .roster import RosterError
 
 PLATFORMS = [Platform.BINARY_SENSOR, Platform.CALENDAR, Platform.SENSOR, Platform.TODO]
@@ -77,7 +78,7 @@ def _add(hass: HomeAssistant, entry: ConfigEntry, sub: ConfigSubentryData) -> No
 
 
 async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
-    if entry.version > 3:
+    if entry.version > 4:
         return False
     if entry.version == 1:
         opts = {**entry.data, **entry.options}
@@ -88,7 +89,7 @@ async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         ):
             _add(hass, entry, sub)
         options = {k: v for k, v in entry.options.items() if k in (CONF_WEEK_ANCHOR, CONF_REMINDERS)}
-        hass.config_entries.async_update_entry(entry, options=options, version=3)
+        hass.config_entries.async_update_entry(entry, options=options, version=4)
     elif entry.version == 2:
         updates, chores = fold_v2((sid, s.subentry_type, s.data) for sid, s in entry.subentries.items())
         for sid in chores:
@@ -98,6 +99,10 @@ async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             hass.config_entries.async_update_subentry(entry, entry.subentries[sid], data=data)
         _add(hass, entry, group_subentry(changeover))
         hass.config_entries.async_update_entry(entry, version=3)
+    if entry.version == 3:
+        for sub in list(entry.subentries.values()):
+            hass.config_entries.async_update_subentry(entry, sub, title=subentry_title(sub.subentry_type, sub.data))
+        hass.config_entries.async_update_entry(entry, version=4)
     return True
 
 
@@ -110,7 +115,16 @@ async def async_setup_entry(hass: HomeAssistant, entry: SharedHouseConfigEntry) 
     entry.runtime_data = manager
     entry.async_on_unload(entry.add_update_listener(_reload))
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    _prune_devices(hass, entry)
     return True
+
+
+def _prune_devices(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """Everything now lives on the one house device; drop the older per-unit and per-group ones."""
+    registry = dr.async_get(hass)
+    for device in dr.async_entries_for_config_entry(registry, entry.entry_id):
+        if (DOMAIN, entry.entry_id) not in device.identifiers:
+            registry.async_update_device(device.id, remove_config_entry_id=entry.entry_id)
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: SharedHouseConfigEntry) -> bool:

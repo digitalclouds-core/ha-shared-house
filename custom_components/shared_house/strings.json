@@ -53,14 +53,6 @@
     "binary_sensor": {
       "in_residence": {
         "name": "{member} home this week"
-      },
-      "home": {
-        "name": "Home this week"
-      }
-    },
-    "sensor": {
-      "unit_week": {
-        "name": "This week"
       }
     },
     "calendar": {

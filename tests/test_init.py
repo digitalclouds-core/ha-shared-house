@@ -6,6 +6,8 @@ from homeassistant.components.todo import DOMAIN as TODO_DOMAIN
 from homeassistant.core import Context, HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.exceptions import ServiceValidationError
+from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import entity_registry as er
 from homeassistant.util import dt as dt_util
 from pytest_homeassistant_custom_component.common import MockConfigEntry, async_capture_events, async_fire_time_changed
 
@@ -17,6 +19,7 @@ from custom_components.shared_house.const import (
     EVENT_CHORE_COMPLETED,
     EVENT_CHORE_OVERDUE,
 )
+from custom_components.shared_house.model import subentries_from_v1
 
 from .fixtures import CHANGEOVER as DEFAULT_CHANGEOVER
 from .fixtures import GROUPS as DEFAULT_GROUPS
@@ -115,10 +118,12 @@ async def test_week_rollover_and_swap(hass: HomeAssistant, entry, freezer: Froze
 
 
 async def test_v1_options_migrate_to_subentries(hass: HomeAssistant, entry) -> None:
-    assert entry.version == 3 and set(entry.options) == set()
+    assert entry.version == 4 and set(entry.options) == set()
     kinds = [s.subentry_type for s in entry.subentries.values()]
     assert kinds.count("member") == 3 and kinds.count("group") == 4 and "chore" not in kinds
-    groups = {s.title: s.data for s in entry.subentries.values() if s.subentry_type == "group"}
+    groups = {
+        s.title.removeprefix("Chore group · "): s.data for s in entry.subentries.values() if s.subentry_type == "group"
+    }
     assert len(groups["Kitchen"]["chores"]) == 6 and len(groups["Changeover day"]["chores"]) == 3
 
 
@@ -151,8 +156,10 @@ async def test_v2_chore_subentries_fold_into_groups(hass: HomeAssistant, freezer
     entry.add_to_hass(hass)
     assert await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
-    assert entry.version == 3
-    groups = {s.title: s.data for s in entry.subentries.values() if s.subentry_type == "group"}
+    assert entry.version == 4
+    groups = {
+        s.title.removeprefix("Chore group · "): s.data for s in entry.subentries.values() if s.subentry_type == "group"
+    }
     assert groups["Kitchen"]["chores"] == [{"id": "unload", "name": "Unload", "frequency": "daily", "due": "09:00"}]
     assert groups["Changeover day"]["chores"] == [{"id": "sheets", "name": "Sheets"}]
     assert hass.states.get("todo.home_jake_chores").state == "1"
@@ -199,7 +206,7 @@ async def test_member_form(hass: HomeAssistant, entry) -> None:
 
 
 def _group_id(entry, title):
-    return next(sid for sid, s in entry.subentries.items() if s.title == title)
+    return next(sid for sid, s in entry.subentries.items() if s.title == f"Chore group · {title}")
 
 
 async def test_chores_live_inside_their_group(hass: HomeAssistant, entry) -> None:
@@ -292,3 +299,40 @@ async def test_new_install_gets_default_roster(hass: HomeAssistant, entry) -> No
     assert created["type"] is FlowResultType.CREATE_ENTRY
     new = created["result"]
     assert [s.subentry_type for s in new.subentries.values()].count("group") == len(SHIPPED_GROUPS) + 1
+
+
+async def test_settings_list_is_grouped_and_device_free(hass: HomeAssistant, entry) -> None:
+    titles = sorted(s.title for s in entry.subentries.values())
+    kinds = [t.split(" · ")[0] for t in titles]
+    assert kinds == sorted(kinds) and set(kinds) == {"Chore group", "Member"}
+    devices = dr.async_entries_for_config_entry(dr.async_get(hass), entry.entry_id)
+    assert [d.identifiers for d in devices] == [{(DOMAIN, entry.entry_id)}]
+    assert all(
+        e.config_subentry_id is None for e in er.async_entries_for_config_entry(er.async_get(hass), entry.entry_id)
+    )
+
+
+async def test_v3_titles_and_devices_migrate(hass: HomeAssistant, freezer: FrozenDateTimeFactory) -> None:
+    await hass.config.async_set_time_zone("Australia/Brisbane")
+    freezer.move_to(datetime(2026, 12, 8, 8, 0, tzinfo=dt_util.get_time_zone("Australia/Brisbane")))
+    subs = [s | {"title": s["data"]["name"]} for s in subentries_from_v1(MEMBERS, DEFAULT_GROUPS, DEFAULT_CHANGEOVER)]
+    entry = MockConfigEntry(
+        domain=DOMAIN, title="Home", version=3, data={"week_anchor": "2026-12-07"}, subentries_data=subs
+    )
+    entry.add_to_hass(hass)
+    old = dr.async_get(hass).async_get_or_create(config_entry_id=entry.entry_id, identifiers={(DOMAIN, "old_unit")})
+    er.async_get(hass).async_get_or_create(
+        "todo",
+        DOMAIN,
+        f"{entry.entry_id}_noah_chores",
+        config_entry=entry,
+        device_id=old.id,
+        suggested_object_id="home_noah_chores",
+    )
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    assert entry.version == 4
+    assert "Member · Noah" in {s.title for s in entry.subentries.values()}
+    assert dr.async_get(hass).async_get(old.id) is None
+    kept = er.async_get(hass).async_get("todo.home_noah_chores")
+    assert kept and kept.unique_id == f"{entry.entry_id}_noah_chores" and kept.device_id != old.id
