@@ -19,6 +19,35 @@ class RosterError(ValueError):
     """Invalid roster configuration."""
 
 
+UNREADABLE = ("unknown", "unavailable", "", None)
+
+
+@dataclass(frozen=True)
+class Trigger:
+    """One sensor condition that makes a chore needed."""
+
+    entity: str
+    states: tuple[str, ...] = ()
+    not_states: tuple[str, ...] = ()
+    below: float | None = None
+    above: float | None = None
+    label: str | None = None
+
+    def active(self, state: str | None) -> bool | None:
+        """True if it needs doing, False if fine, None if the sensor can't be read."""
+        if state in UNREADABLE:
+            return None
+        if self.below is not None or self.above is not None:
+            try:
+                value = float(state)
+            except (TypeError, ValueError):
+                return None
+            return (self.below is not None and value < self.below) or (self.above is not None and value > self.above)
+        if self.not_states:
+            return state not in self.not_states
+        return state in (self.states or ("on",))
+
+
 @dataclass(frozen=True)
 class Chore:
     id: str
@@ -28,6 +57,13 @@ class Chore:
     weekday: int | None = None
     done: str = ""
     week: int = 1
+    when: tuple[Trigger, ...] = ()
+    window: timedelta = timedelta(hours=12)
+    hold: timedelta = timedelta(minutes=10)
+
+    @property
+    def triggered(self) -> bool:
+        return bool(self.when)
 
 
 @dataclass(frozen=True)
@@ -209,7 +245,7 @@ class House:
             for g in self.groups
             if assignments.get(g.id) == unit_id
             for c in g.chores
-            if c.frequency == "as_needed"
+            if c.frequency == "as_needed" and not c.triggered
         ]
 
 
@@ -273,6 +309,9 @@ def parse_chore(raw: Mapping[str, Any], where: str) -> Chore:
         if str(weekday).lower()[:3] not in WEEKDAYS:
             raise RosterError(f"{where}: weekday must be one of {', '.join(WEEKDAYS)}")
         weekday = WEEKDAYS.index(str(weekday).lower()[:3])
+    when = _triggers(raw.get("when"), where)
+    if when:
+        freq = "as_needed"
     week = raw.get("week", 1)
     if week not in (1, 2):
         raise RosterError(f"{where}: week must be 1 or 2")
@@ -286,7 +325,53 @@ def parse_chore(raw: Mapping[str, Any], where: str) -> Chore:
         due_time=_time(raw.get("due"), where),
         weekday=weekday,
         done=str(raw.get("done") or ""),
+        when=when,
+        window=timedelta(hours=_number(raw.get("window", 12), f"{where} window", minimum=1)),
+        hold=timedelta(minutes=_number(raw.get("for", 10), f"{where} for", minimum=0)),
     )
+
+
+def _number(value: Any, where: str, minimum: float) -> float:
+    try:
+        number = float(value)
+    except (TypeError, ValueError) as err:
+        raise RosterError(f"{where}: must be a number") from err
+    if number < minimum:
+        raise RosterError(f"{where}: must be {minimum:g} or more")
+    return number
+
+
+def _states(value: Any) -> tuple[str, ...]:
+    value = value or ()
+    return tuple(str(v) for v in ([value] if isinstance(value, str) else value))
+
+
+def _triggers(raw: Any, where: str) -> tuple[Trigger, ...]:
+    if raw in (None, "", []):
+        return ()
+    if isinstance(raw, (str, Mapping)):
+        raw = [raw]
+    if not isinstance(raw, list):
+        raise RosterError(f"{where}: when must be a list of sensors")
+    result = []
+    for item in raw:
+        spec = {"entity": item} if isinstance(item, str) else item
+        if not isinstance(spec, Mapping) or "." not in str(spec.get("entity", "")):
+            raise RosterError(f"{where}: each when entry needs an entity id")
+
+        below = spec.get("below")
+        above = spec.get("above")
+        result.append(
+            Trigger(
+                entity=str(spec["entity"]),
+                states=_states(spec.get("state")),
+                not_states=_states(spec.get("not")),
+                label=str(spec["label"]) if spec.get("label") else None,
+                below=None if below is None else _number(below, f"{where} below", minimum=float("-inf")),
+                above=None if above is None else _number(above, f"{where} above", minimum=float("-inf")),
+            )
+        )
+    return tuple(result)
 
 
 def parse_chores(raw: Any, where: str) -> tuple[Chore, ...]:

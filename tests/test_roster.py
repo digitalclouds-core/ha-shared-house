@@ -229,3 +229,45 @@ def test_override_needs_most_of_the_week():
     o = Override("x", "noah", False, date(2026, 12, 11), date(2026, 12, 14))
     assert not o.covers(week(0))
     assert Override("x", "noah", False, date(2026, 12, 10), date(2026, 12, 14)).covers(week(0))
+
+
+def test_triggered_chore_parsing():
+    from custom_components.shared_house.roster import Trigger
+
+    (g,) = parse_groups(
+        [
+            {
+                "name": "Pet",
+                "chores": [
+                    {"name": "Empty bin", "when": "binary_sensor.bin", "window": 6},
+                    {"name": "Water", "when": [{"entity": "sensor.tank", "not": ["installed"], "label": "Main"}]},
+                    {"name": "Litter", "when": {"entity": "sensor.level", "below": 30}, "for": 0},
+                    {"name": "Bins", "frequency": "as_needed"},
+                ],
+            }
+        ]
+    )
+    bin_, water, litter, _ = g.chores
+    assert bin_.triggered and bin_.frequency == "as_needed" and bin_.window.total_seconds() == 6 * 3600
+    assert bin_.when == (Trigger("binary_sensor.bin"),)
+    assert water.when[0].label == "Main" and litter.hold.total_seconds() == 0
+    h = House(ANCHOR, parse_members([{"name": "Jake"}]), (g,))
+    assert h.duties_for("jake", h.assignments(ANCHOR)) == ["Bins"]
+
+
+def test_trigger_active():
+    from custom_components.shared_house.roster import Trigger
+
+    assert Trigger("x").active("on") is True and Trigger("x").active("off") is False
+    assert Trigger("x").active("unavailable") is None
+    t = Trigger("x", not_states=("installed",))
+    assert t.active("installed") is False and t.active("full") is True
+    level = Trigger("x", below=30)
+    assert level.active("29") is True and level.active("31") is False and level.active("n/a") is None
+
+
+def test_trigger_validation():
+    with pytest.raises(RosterError, match="entity id"):
+        parse_groups([{"name": "G", "chores": [{"name": "x", "when": [{"state": "on"}]}]}])
+    with pytest.raises(RosterError, match="window"):
+        parse_groups([{"name": "G", "chores": [{"name": "x", "when": "a.b", "window": 0}]}])

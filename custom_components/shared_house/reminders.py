@@ -34,6 +34,13 @@ class ReminderSettings:
     escalate_to: str | None
     snooze: timedelta
 
+    def next_awake(self, moment: datetime) -> datetime:
+        """The moment itself, or the end of the quiet hours it falls in."""
+        if not self.is_quiet(moment):
+            return moment
+        end = moment.replace(hour=self.quiet_end.hour, minute=self.quiet_end.minute, second=0, microsecond=0)
+        return end if end > moment else end + timedelta(days=1)
+
     def is_quiet(self, moment: datetime) -> bool:
         t = moment.time()
         if self.quiet_start <= self.quiet_end:
@@ -78,11 +85,11 @@ def parse_reminders(raw: Mapping[str, Any] | None, member_ids: set[str]) -> Remi
 
 
 def schedule(
-    level: str, due: datetime, sent: Mapping[str, str], settings: ReminderSettings, heads_up: bool
+    level: str, due: datetime, sent: Mapping[str, str], settings: ReminderSettings, heads_up_at: datetime | None
 ) -> datetime | None:
     """When a level becomes sendable, or None if it doesn't apply (yet)."""
     if level == "heads_up":
-        return due - timedelta(days=1) if heads_up else None
+        return heads_up_at
     if level == "due":
         return due
     if level == "nudge":

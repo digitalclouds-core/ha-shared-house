@@ -74,6 +74,25 @@ snooze: 60
 
 When someone from another unit ticks your item, it's a **cover**: it's recorded, the owner is told ("Riley did … for you"), and it's counted in the weekly tallies. Ticks within your own unit aren't covers. `reassign_chore` hands an item to another unit beforehand, and that isn't counted as a cover. At each week rollover, everyone with a `notify_target` gets last week's summary: done, missed and covers per unit.
 
+## Sensor-triggered chores
+
+Give a chore `when:` and it appears only while a sensor says it's needed, on the list of whoever holds its group. It ticks itself off when the sensor clears.
+
+```yaml
+- name: Empty the litter bin
+  when: binary_sensor.litter_box_wastebin      # active while "on"
+  window: 12                                   # hours to do it (default 12)
+  for: 10                                      # minutes the sensor must hold before it counts (default 10)
+- name: Robot: refill clean water
+  when:
+    - {entity: sensor.robot_main_clean_water_tank_status, not: [installed], label: Main}
+    - {entity: sensor.robot_tower_clean_water_tank_status, not: [installed], label: Tower}
+- name: Top up litter
+  when: {entity: sensor.litter_box_litter_level, below: 30}
+```
+
+Each `when` entry is an `entity` plus one test: `state` (default `on`), `not` (a list of normal states), or `below`/`above`. A sensor that's `unknown` or `unavailable` is ignored, so flaky devices don't create or clear chores. If a sensor trips during quiet hours, the clock starts when they end: a bin flagged at 3am is due by 7pm. A due time that would land in quiet hours moves to the next morning. The reminders are the usual ladder, starting with a "Needed" notification.
+
 ## Roster calendar
 
 `calendar.<house>_roster` shows each roster week: who holds each group, who's home, and when part-time members are home. To change a week, add an all-day event called **"<member> away"** or **"<member> home"** (for example "Riley away"). It applies to every roster week it covers for at least 4 days. The rotation, to-do lists and reminders follow the change. Delete the event to undo it. The generated events can't be edited.

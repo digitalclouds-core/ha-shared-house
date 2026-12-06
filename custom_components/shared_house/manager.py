@@ -11,7 +11,11 @@ from typing import Any
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN
 from homeassistant.core import CALLBACK_TYPE, Context, Event, HomeAssistant, callback
-from homeassistant.helpers.event import async_track_time_change, async_track_time_interval
+from homeassistant.helpers.event import (
+    async_track_state_change_event,
+    async_track_time_change,
+    async_track_time_interval,
+)
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
@@ -35,7 +39,7 @@ from .const import (
     STORAGE_VERSION,
 )
 from .reminders import LEVELS, ReminderSettings, parse_reminders, schedule
-from .roster import House, ItemSpec, Member, Override, Unit, _date, parse_groups, parse_members
+from .roster import Chore, Group, House, ItemSpec, Member, Override, Unit, _date, parse_groups, parse_members
 
 _LOGGER = logging.getLogger(__name__)
 ACTION_PREFIX = "SHARED_HOUSE"
@@ -74,6 +78,7 @@ class HouseManager:
             "reassigned": {},
             "reminders": {},
             "overrides": [],
+            "triggers": {},
             "last_week": None,
             "digest_day": None,
         }
@@ -83,12 +88,16 @@ class HouseManager:
         self.week_start: date = self.house.week_start(self.today)
         self.assignments: dict[str, str] = {}
         self.items: dict[str, list[ItemSpec]] = {}
+        self._starts: dict[str, datetime] = {}
 
     async def async_setup(self) -> None:
         if stored := await self._store.async_load():
             self._data.update(stored)
         self._apply_overrides()
+        self._evaluate_triggers(dt_util.now(), refresh=False)
         self._refresh(fire_events=True)
+        if entities := sorted({t.entity for _, c in self._triggered_chores() for t in c.when}):
+            self.entry.async_on_unload(async_track_state_change_event(self.hass, entities, self._on_trigger_state))
         self.entry.async_on_unload(async_track_time_change(self.hass, self._on_midnight, hour=0, minute=0, second=5))
         self.entry.async_on_unload(async_track_time_interval(self.hass, self._on_tick, timedelta(minutes=1)))
         self.entry.async_on_unload(self.hass.bus.async_listen(MOBILE_ACTION_EVENT, self._on_action))
@@ -117,6 +126,7 @@ class HouseManager:
     def _on_tick(self, _now: datetime) -> None:
         self._check_overdue(end_of_day=False)
         now = dt_util.now()
+        self._evaluate_triggers(now)
         self._send_digest(now)
         self._process_reminders(now)
 
@@ -127,6 +137,27 @@ class HouseManager:
         self.week_start = self.house.week_start(self.today)
         self.assignments = self.house.assignments(self.week_start, self.swaps_for(self.week_start))
         items = {u.id: self.house.items_for(u.id, self.today, self.assignments) for u in self.house.units}
+        self._starts = {}
+        for group, chore in self._triggered_chores():
+            state = self._data["triggers"].get(f"{group.id}:{chore.id}") or {}
+            holder = self.assignments.get(group.id)
+            if not state.get("uid") or holder not in items:
+                continue
+            due = datetime.fromisoformat(state["due"])
+            names = state.get("names") or []
+            items[holder].append(
+                ItemSpec(
+                    uid=state["uid"],
+                    summary=chore.name + (f" ({', '.join(names)})" if names else ""),
+                    due_date=due.date(),
+                    due_time=due.time(),
+                    description=chore.done,
+                    group_id=group.id,
+                    chore_id=chore.id,
+                    frequency="triggered",
+                )
+            )
+            self._starts[state["uid"]] = datetime.fromisoformat(state["start"])
         for unit_id, specs in list(items.items()):
             for spec in list(specs):
                 target = self._data["reassigned"].get(spec.uid)
@@ -326,6 +357,71 @@ class HouseManager:
         state["snooze_until"] = (dt_util.now() + self.reminders.snooze).isoformat()
         self._save()
 
+    # --- sensor-triggered chores ---------------------------------------------
+
+    @callback
+    def _on_trigger_state(self, _event: Event) -> None:
+        self._evaluate_triggers(dt_util.now())
+
+    def _triggered_chores(self) -> list[tuple[Group, Chore]]:
+        return [(g, c) for g in self.house.groups for c in g.chores if c.triggered]
+
+    @callback
+    def _evaluate_triggers(self, now: datetime, refresh: bool = True) -> None:
+        changed = False
+        for group, chore in self._triggered_chores():
+            key = f"{group.id}:{chore.id}"
+            state = self._data["triggers"].get(key, {})
+            readings = {
+                t.entity: t.active(s.state if (s := self.hass.states.get(t.entity)) else None) for t in chore.when
+            }
+            if all(r is None for r in readings.values()):
+                continue
+            if any(readings.values()):
+                if state.get("uid"):
+                    continue
+                state.setdefault("pending", now.isoformat())
+                self._data["triggers"][key] = state
+                changed = True
+                if now - datetime.fromisoformat(state["pending"]) < chore.hold:
+                    continue
+                start = self.reminders.next_awake(now)
+                due = start + chore.window
+                if self.reminders.is_quiet(due):
+                    due = self.reminders.next_awake(due) + timedelta(hours=1)
+                state.update(
+                    uid=f"{self.week_start.isoformat()}:{group.id}:{chore.id}:{now:%Y%m%d%H%M}",
+                    start=start.isoformat(),
+                    due=due.isoformat(),
+                    names=[t.label or self._friendly(t.entity) for t in chore.when if readings[t.entity]]
+                    if len(chore.when) > 1 or any(t.label for t in chore.when)
+                    else [],
+                )
+            elif state:
+                uid = state.get("uid")
+                if uid and not self.is_done(uid) and (unit_id := self.unit_holding(uid)):
+                    self._auto_complete(unit_id, uid)
+                self._data["triggers"].pop(key, None)
+                changed = True
+        if changed:
+            self._save()
+            if refresh:
+                self._refresh()
+                self._notify()
+
+    def _auto_complete(self, unit_id: str, uid: str) -> None:
+        spec = next(s for s in self.items[unit_id] if s.uid == uid)
+        self._data["completions"][uid] = {"unit": unit_id, "by": None, "at": dt_util.now().isoformat(), "auto": True}
+        self.hass.bus.async_fire(
+            EVENT_CHORE_COMPLETED, self._event(unit_id, spec) | {"completed_by": None, "auto": True}
+        )
+        self._clear(uid)
+
+    def _friendly(self, entity_id: str) -> str:
+        state = self.hass.states.get(entity_id)
+        device = state.attributes.get("friendly_name", entity_id) if state else entity_id
+        return str(device).split(" - ")[-1].strip()
+
     # --- reminders ---------------------------------------------------------
 
     @callback
@@ -342,11 +438,13 @@ class HouseManager:
                     continue
                 sent = self._data["reminders"].setdefault(spec.uid, {})
                 due = self.remind_at(spec)
-                heads_up = spec.frequency in ("weekly", "fortnightly") and spec.due_date > self.week_start
+                heads_up_at = self._starts.get(spec.uid)
+                if spec.frequency in ("weekly", "fortnightly") and spec.due_date > self.week_start:
+                    heads_up_at = due - timedelta(days=1)
                 for level in LEVELS:
                     if level in sent:
                         continue
-                    at = schedule(level, due, sent, self.reminders, heads_up)
+                    at = schedule(level, due, sent, self.reminders, heads_up_at)
                     if at is None or now < at:
                         continue
                     if level == "heads_up" and now >= due:
@@ -380,7 +478,9 @@ class HouseManager:
             if reachable and not home:
                 return False
             title, message = {
-                "heads_up": ("Due tomorrow", spec.summary),
+                "heads_up": ("Needed", f"{spec.summary} (by {due:%a %H:%M})")
+                if spec.frequency == "triggered"
+                else ("Due tomorrow", spec.summary),
                 "due": ("Chore due", spec.summary + (f" (by {due:%H:%M})" if spec.due_time else "")),
                 "nudge": ("Reminder", f"Still open: {spec.summary}"),
             }[level]
