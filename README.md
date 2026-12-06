@@ -47,34 +47,52 @@ The setup asks for a name and the date the first roster week starts. Weeks begin
     - {name: Second bathroom, frequency: fortnightly, week: 1}  # week 1 = the first roster week, then every second week
 ```
 
+## Reminders
+
+Give members a `notify_target` (their `notify.mobile_app_*` service) and the integration nags by itself:
+
+1. **Digest** at `digest`: today's items per unit, plus "New week: you've got …" on the first day of the week.
+2. **Due**: at the chore's `due`, or `default_due` for chores without one. Weekly and fortnightly chores also get a **heads-up** the day before.
+3. **Nudge**: `nudge_after` minutes after the due reminder, or when a snooze ends.
+4. **Escalate**: `escalate_after` minutes past due, sent to `escalate_to`, but never for that member's own unit.
+
+Nothing is sent during quiet hours. Due and nudge reminders wait until the member is home (their person entity), and members with `notify: false` never get anything. Notifications have **Done** and **Snooze** buttons. Done credits whoever tapped it.
+
+```yaml
+# Configure → Settings → Reminders (all optional, defaults shown)
+digest: "07:30"
+default_due: "18:00"
+nudge_after: 60
+escalate_after: 180
+quiet_start: "21:00"
+quiet_end: "07:00"
+escalate_to: null      # e.g. alex
+snooze: 60
+```
+
+## Covers and hand-offs
+
+When someone from another unit ticks your item, it's a **cover**: it's recorded, the owner is told ("Riley did … for you"), and it's counted in the weekly tallies. Ticks within your own unit aren't covers. `reassign_chore` hands an item to another unit beforehand, and that isn't counted as a cover. At each week rollover, everyone with a `notify_target` gets last week's summary: done, missed and covers per unit.
+
 ## Entities
 
 | Entity | What |
 | --- | --- |
 | `todo.<house>_<unit>_chores` | Today's daily and this week's weekly items; state is the count still open |
 | `sensor.<house>_<group>` | Which unit has the group this week (attributes: `unit_id`, `persons`, `chores`) |
+| `sensor.<house>_<unit>_this_week` | Chores done this week (attributes: `missed`, `covered_for_others`, `covered_by_others`, `open`) |
 | `binary_sensor.<house>_<member>_home_this_week` | Residency this week (attributes: `home_next_week`, `unit`, `groups`, `duties`) |
 
 ## Services
 
 - `shared_house.complete_chore` (`chore`, optional `unit`, which takes a unit or member id): ticks today's open item for that chore and credits whoever made the call, worked out from their HA user and person. Good for an NFC tag on the dishwasher.
 - `shared_house.swap` (`unit_a`, `unit_b`, which take unit or member ids): swaps two units' groups for the current week.
+- `shared_house.reassign_chore` (`chore`, `to`, optional `unit`): hands today's open item to another unit.
 
 ## Events
 
-`shared_house_chore_completed`, `shared_house_chore_reopened`, `shared_house_chore_overdue`, `shared_house_week_started`. Chore events carry `unit` (`id`, `name`, `members`, and `persons`, the people to notify, which leaves out members with `notify: false`), `chore`, `group`, `summary`, `due` and, when completed, `completed_by`.
+`shared_house_chore_completed` (with `cover`), `shared_house_chore_reopened`, `shared_house_chore_overdue`, `shared_house_chore_reassigned`, `shared_house_reminder` (with `level`), `shared_house_week_started`, `shared_house_week_summary`. Chore events carry `unit` (`id`, `name`, `members`, and `persons`, the people to notify, which leaves out members with `notify: false`), `chore`, `group`, `summary`, `due` and, when completed, `completed_by`.
 
-```yaml
-# Nudge whoever is late
-triggers:
-  - trigger: event
-    event_type: shared_house_chore_overdue
-actions:
-  - action: notify.notify
-    data:
-      title: Overdue
-      message: "{{ trigger.event.data.summary }}"
-```
 
 ## Development
 

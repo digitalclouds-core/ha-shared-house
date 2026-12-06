@@ -49,6 +49,7 @@ class Member:
     unit: str = ""
     unit_name: str | None = None
     notify: bool = True
+    notify_target: str | None = None
 
     def is_home(self, week_start: date) -> bool:
         if self.residency == "always" or self.home_from is None:
@@ -81,6 +82,7 @@ class ItemSpec:
     description: str
     group_id: str
     chore_id: str
+    frequency: str = "weekly"
 
 
 @dataclass(frozen=True)
@@ -190,7 +192,8 @@ class House:
 
 
 def _spec(uid: str, chore: Chore, due: date, group_id: str, prefix: str = "") -> ItemSpec:
-    return ItemSpec(uid, prefix + chore.name, due, chore.due_time, chore.done, group_id, chore.id)
+    frequency = "changeover" if group_id == "changeover" else chore.frequency
+    return ItemSpec(uid, prefix + chore.name, due, chore.due_time, chore.done, group_id, chore.id, frequency)
 
 
 # --- parsing -----------------------------------------------------------------
@@ -329,6 +332,7 @@ def parse_members(raw: Any, default_changeover: Any = None) -> tuple[Member, ...
                 unit=_ident(m.get("unit") or member_id, f"{where} unit"),
                 unit_name=str(m["unit_name"]) if m.get("unit_name") else None,
                 notify=_bool(m.get("notify", True), f"{where} notify"),
+                notify_target=_notify_target(m.get("notify_target"), where),
                 name=name,
                 person=str(person) if person else None,
                 residency=residency,
@@ -342,6 +346,14 @@ def parse_members(raw: Any, default_changeover: Any = None) -> tuple[Member, ...
         if m.unit != m.id and m.unit in ids and next(o for o in members if o.id == m.unit).unit != m.unit:
             raise RosterError(f"member '{m.name}': unit '{m.unit}' is another member's id")
     return tuple(members)
+
+
+def _notify_target(value: Any, where: str) -> str | None:
+    if value in (None, ""):
+        return None
+    if not str(value).startswith("notify."):
+        raise RosterError(f"{where}: notify_target must be a notify.* service")
+    return str(value)
 
 
 def _bool(value: Any, where: str) -> bool:

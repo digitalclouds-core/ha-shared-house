@@ -10,7 +10,7 @@ from homeassistant.exceptions import ConfigEntryError, ServiceValidationError
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.typing import ConfigType
 
-from .const import DOMAIN, SERVICE_COMPLETE_CHORE, SERVICE_SWAP
+from .const import DOMAIN, SERVICE_COMPLETE_CHORE, SERVICE_REASSIGN, SERVICE_SWAP
 from .manager import HouseManager
 from .roster import RosterError
 
@@ -30,6 +30,15 @@ SWAP_SCHEMA = vol.Schema(
     {
         vol.Required("unit_a"): cv.string,
         vol.Required("unit_b"): cv.string,
+        vol.Optional("config_entry_id"): cv.string,
+    }
+)
+
+REASSIGN_SCHEMA = vol.Schema(
+    {
+        vol.Required("chore"): cv.string,
+        vol.Required("to"): cv.string,
+        vol.Optional("unit"): cv.string,
         vol.Optional("config_entry_id"): cv.string,
     }
 )
@@ -91,5 +100,22 @@ def _register_services(hass: HomeAssistant) -> None:
                 return
         raise ServiceValidationError(f"'{a}' and '{b}' must be two different members or units")
 
+    async def reassign(call: ServiceCall) -> None:
+        chore, to, frm = call.data["chore"], call.data["to"], call.data.get("unit")
+        for manager in _managers(hass, call.data.get("config_entry_id")):
+            target = manager.house.unit_of(to)
+            if target is None:
+                continue
+            candidates = [c for c in manager.open_items(chore) if c.unit_id != target.id]
+            if frm:
+                source = manager.house.unit_of(frm)
+                candidates = [c for c in candidates if source and c.unit_id == source.id]
+            if candidates:
+                first = min(candidates, key=lambda c: manager.due_datetime(c.spec))
+                manager.async_reassign(first.unit_id, first.spec.uid, target.id)
+                return
+        raise ServiceValidationError(f"No open '{chore}' chore to hand to '{to}'")
+
     hass.services.async_register(DOMAIN, SERVICE_COMPLETE_CHORE, complete_chore, COMPLETE_SCHEMA)
     hass.services.async_register(DOMAIN, SERVICE_SWAP, swap, SWAP_SCHEMA)
+    hass.services.async_register(DOMAIN, SERVICE_REASSIGN, reassign, REASSIGN_SCHEMA)

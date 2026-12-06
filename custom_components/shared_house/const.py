@@ -8,14 +8,19 @@ CONF_WEEK_ANCHOR: Final = "week_anchor"
 CONF_MEMBERS: Final = "members"
 CONF_GROUPS: Final = "groups"
 CONF_CHANGEOVER: Final = "changeover_chores"
+CONF_REMINDERS: Final = "reminders"
 
 EVENT_CHORE_COMPLETED: Final = f"{DOMAIN}_chore_completed"
 EVENT_CHORE_REOPENED: Final = f"{DOMAIN}_chore_reopened"
 EVENT_CHORE_OVERDUE: Final = f"{DOMAIN}_chore_overdue"
 EVENT_WEEK_STARTED: Final = f"{DOMAIN}_week_started"
+EVENT_WEEK_SUMMARY: Final = f"{DOMAIN}_week_summary"
+EVENT_REMINDER: Final = f"{DOMAIN}_reminder"
+EVENT_CHORE_REASSIGNED: Final = f"{DOMAIN}_chore_reassigned"
 
 SERVICE_COMPLETE_CHORE: Final = "complete_chore"
 SERVICE_SWAP: Final = "swap"
+SERVICE_REASSIGN: Final = "reassign_chore"
 
 STORAGE_VERSION: Final = 1
 HISTORY_DAYS: Final = 183

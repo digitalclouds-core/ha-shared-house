@@ -8,14 +8,19 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from . import SharedHouseConfigEntry
 from .entity import SharedHouseEntity
-from .roster import Group
+from .roster import Group, Unit
 
 
 async def async_setup_entry(
     hass: HomeAssistant, entry: SharedHouseConfigEntry, async_add_entities: AddConfigEntryEntitiesCallback
 ) -> None:
     manager = entry.runtime_data
-    async_add_entities(GroupAssignee(manager, g) for g in manager.house.groups)
+    async_add_entities(
+        [
+            *(GroupAssignee(manager, g) for g in manager.house.groups),
+            *(UnitWeek(manager, u) for u in manager.house.units),
+        ]
+    )
 
 
 class GroupAssignee(SharedHouseEntity, SensorEntity):
@@ -34,4 +39,24 @@ class GroupAssignee(SharedHouseEntity, SensorEntity):
             "persons": [m.person for m in unit.members if m.person and m.notify] if unit else [],
             "week_start": self.manager.week_start.isoformat(),
             "chores": [c.name for c in self.chore_group.chores],
+        }
+
+
+class UnitWeek(SharedHouseEntity, SensorEntity):
+    """Chores a unit has done this roster week, with misses and covers."""
+
+    _attr_translation_key = "unit_week"
+    _attr_native_unit_of_measurement = "chores"
+
+    def __init__(self, manager, unit: Unit) -> None:
+        super().__init__(manager, f"{unit.id}_week")
+        self.house_unit = unit
+        self._attr_translation_placeholders = {"unit": unit.name}
+
+    def _update_attrs(self) -> None:
+        tally = self.manager.tallies(self.manager.week_start)[self.house_unit.id]
+        self._attr_native_value = tally["done"]
+        self._attr_extra_state_attributes = tally | {
+            "open": sum(not self.manager.is_done(s.uid) for s in self.manager.items.get(self.house_unit.id, [])),
+            "week_start": self.manager.week_start.isoformat(),
         }

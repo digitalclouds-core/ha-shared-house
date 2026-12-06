@@ -16,11 +16,13 @@ from .const import (
     CONF_CHANGEOVER,
     CONF_GROUPS,
     CONF_MEMBERS,
+    CONF_REMINDERS,
     CONF_WEEK_ANCHOR,
     DEFAULT_CHANGEOVER,
     DEFAULT_GROUPS,
     DOMAIN,
 )
+from .reminders import DEFAULT_REMINDERS, parse_reminders
 from .roster import RosterError, _date, parse_chores, parse_groups, parse_members
 
 
@@ -92,8 +94,14 @@ class SharedHouseOptionsFlow(OptionsFlow):
         )
 
     async def async_step_members(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
-        changeover = self._current().get(CONF_CHANGEOVER, DEFAULT_CHANGEOVER)
-        return await self._edit("members", CONF_MEMBERS, lambda v: parse_members(v, changeover), user_input)
+        current = self._current()
+        changeover = current.get(CONF_CHANGEOVER, DEFAULT_CHANGEOVER)
+
+        def parse(value: Any) -> None:
+            members = parse_members(value, changeover)
+            parse_reminders(current.get(CONF_REMINDERS), {m.id for m in members})
+
+        return await self._edit("members", CONF_MEMBERS, parse, user_input)
 
     async def async_step_groups(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         return await self._edit("groups", CONF_GROUPS, parse_groups, user_input)
@@ -106,6 +114,8 @@ class SharedHouseOptionsFlow(OptionsFlow):
             try:
                 _date(user_input[CONF_WEEK_ANCHOR], "week_anchor")
                 parse_chores(user_input.get(CONF_CHANGEOVER) or [], "changeover")
+                members = parse_members(current.get(CONF_MEMBERS, []))
+                parse_reminders(user_input.get(CONF_REMINDERS), {m.id for m in members})
             except RosterError as err:
                 errors["base"] = "invalid"
                 placeholders["error"] = str(err)
@@ -115,6 +125,7 @@ class SharedHouseOptionsFlow(OptionsFlow):
                         **self.config_entry.options,
                         CONF_WEEK_ANCHOR: user_input[CONF_WEEK_ANCHOR],
                         CONF_CHANGEOVER: user_input.get(CONF_CHANGEOVER) or [],
+                        CONF_REMINDERS: user_input.get(CONF_REMINDERS) or {},
                     }
                 )
         return self.async_show_form(
@@ -124,11 +135,13 @@ class SharedHouseOptionsFlow(OptionsFlow):
                     {
                         vol.Required(CONF_WEEK_ANCHOR): DateSelector(),
                         vol.Optional(CONF_CHANGEOVER): ObjectSelector(),
+                        vol.Optional(CONF_REMINDERS): ObjectSelector(),
                     }
                 ),
                 {
                     CONF_WEEK_ANCHOR: current[CONF_WEEK_ANCHOR],
                     CONF_CHANGEOVER: current.get(CONF_CHANGEOVER, DEFAULT_CHANGEOVER),
+                    CONF_REMINDERS: {**DEFAULT_REMINDERS, **current.get(CONF_REMINDERS, {})},
                 },
             ),
             errors=errors,

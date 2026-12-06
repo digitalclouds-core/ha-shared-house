@@ -29,3 +29,23 @@ swap:
       selector:
         config_entry:
           integration: shared_house
+reassign_chore:
+  fields:
+    chore:
+      required: true
+      example: wipe_down
+      selector:
+        text:
+    to:
+      required: true
+      example: noah
+      selector:
+        text:
+    unit:
+      example: management
+      selector:
+        text:
+    config_entry_id:
+      selector:
+        config_entry:
+          integration: shared_house

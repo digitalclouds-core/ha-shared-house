@@ -1,14 +1,15 @@
-"""Runtime state for one Shared House: week, assignments, items, completions."""
+"""Runtime state for one Shared House: week, assignments, items, completions, reminders."""
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import CALLBACK_TYPE, Context, HomeAssistant, callback
+from homeassistant.core import CALLBACK_TYPE, Context, Event, HomeAssistant, callback
 from homeassistant.helpers.event import async_track_time_change, async_track_time_interval
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
@@ -17,27 +18,37 @@ from .const import (
     CONF_CHANGEOVER,
     CONF_GROUPS,
     CONF_MEMBERS,
+    CONF_REMINDERS,
     CONF_WEEK_ANCHOR,
     DEFAULT_CHANGEOVER,
     DEFAULT_GROUPS,
     DOMAIN,
     EVENT_CHORE_COMPLETED,
     EVENT_CHORE_OVERDUE,
+    EVENT_CHORE_REASSIGNED,
     EVENT_CHORE_REOPENED,
+    EVENT_REMINDER,
     EVENT_WEEK_STARTED,
+    EVENT_WEEK_SUMMARY,
     HISTORY_DAYS,
     STORAGE_VERSION,
 )
-from .roster import House, ItemSpec, _date, parse_groups, parse_members
+from .reminders import LEVELS, ReminderSettings, parse_reminders, schedule
+from .roster import House, ItemSpec, Member, Unit, _date, parse_groups, parse_members
+
+_LOGGER = logging.getLogger(__name__)
+ACTION_PREFIX = "SHARED_HOUSE"
+MOBILE_ACTION_EVENT = "mobile_app_notification_action"
 
 
-def build_house(entry: ConfigEntry) -> House:
+def build_house(entry: ConfigEntry) -> tuple[House, ReminderSettings]:
     opts = {**entry.data, **entry.options}
-    return House(
+    house = House(
         week_anchor=_date(opts[CONF_WEEK_ANCHOR], "week_anchor"),
         members=parse_members(opts.get(CONF_MEMBERS, []), opts.get(CONF_CHANGEOVER, DEFAULT_CHANGEOVER)),
         groups=parse_groups(opts.get(CONF_GROUPS, DEFAULT_GROUPS)),
     )
+    return house, parse_reminders(opts.get(CONF_REMINDERS), {m.id for m in house.members})
 
 
 @dataclass(frozen=True)
@@ -47,15 +58,25 @@ class OpenItem:
 
 
 class HouseManager:
-    """Owns the week's roster and completion history for one config entry."""
+    """Owns the week's roster, completion history and reminders for one config entry."""
 
     def __init__(self, hass: HomeAssistant, entry: ConfigEntry) -> None:
         self.hass = hass
         self.entry = entry
-        self.house = build_house(entry)
+        self.house, self.reminders = build_house(entry)
         self._store: Store[dict[str, Any]] = Store(hass, STORAGE_VERSION, f"{DOMAIN}.{entry.entry_id}")
-        self._data: dict[str, Any] = {"completions": {}, "swaps": {}, "overdue": {}, "last_week": None}
+        self._data: dict[str, Any] = {
+            "completions": {},
+            "swaps": {},
+            "overdue": {},
+            "missed": {},
+            "reassigned": {},
+            "reminders": {},
+            "last_week": None,
+            "digest_day": None,
+        }
         self._listeners: list[Callable[[], None]] = []
+        self._warned: set[str] = set()
         self.today: date = dt_util.now().date()
         self.week_start: date = self.house.week_start(self.today)
         self.assignments: dict[str, str] = {}
@@ -67,6 +88,7 @@ class HouseManager:
         self._refresh(fire_events=True)
         self.entry.async_on_unload(async_track_time_change(self.hass, self._on_midnight, hour=0, minute=0, second=5))
         self.entry.async_on_unload(async_track_time_interval(self.hass, self._on_tick, timedelta(minutes=1)))
+        self.entry.async_on_unload(self.hass.bus.async_listen(MOBILE_ACTION_EVENT, self._on_action))
 
     # --- listeners ---------------------------------------------------------
 
@@ -91,18 +113,35 @@ class HouseManager:
     @callback
     def _on_tick(self, _now: datetime) -> None:
         self._check_overdue(end_of_day=False)
+        now = dt_util.now()
+        self._send_digest(now)
+        self._process_reminders(now)
 
     @callback
     def _refresh(self, fire_events: bool = False) -> None:
+        previous = {s.uid: unit_id for unit_id, specs in self.items.items() for s in specs}
         self.today = dt_util.now().date()
         self.week_start = self.house.week_start(self.today)
         swaps = [tuple(p) for p in self._data["swaps"].get(self.week_start.isoformat(), [])]
         self.assignments = self.house.assignments(self.week_start, swaps)
-        self.items = {u.id: self.house.items_for(u.id, self.today, self.assignments) for u in self.house.units}
+        items = {u.id: self.house.items_for(u.id, self.today, self.assignments) for u in self.house.units}
+        for unit_id, specs in list(items.items()):
+            for spec in list(specs):
+                target = self._data["reassigned"].get(spec.uid)
+                if target and target != unit_id and target in items:
+                    specs.remove(spec)
+                    items[target].append(spec)
+        self.items = items
+        current = {s.uid for specs in items.values() for s in specs}
+        for uid, unit_id in previous.items():
+            if uid not in current and not self.is_done(uid):
+                self._data["missed"][uid] = unit_id
         if fire_events and self._data["last_week"] != self.week_start.isoformat():
+            last = self._data["last_week"]
             self._data["last_week"] = self.week_start.isoformat()
             self._prune()
-            self._save()
+            if last:
+                self._week_summary(date.fromisoformat(last))
             self.hass.bus.async_fire(
                 EVENT_WEEK_STARTED,
                 {
@@ -110,6 +149,7 @@ class HouseManager:
                     "assignments": {g.id: self._unit_payload(self.assignments.get(g.id)) for g in self.house.groups},
                 },
             )
+        self._save()
 
     @callback
     def _check_overdue(self, end_of_day: bool) -> None:
@@ -136,6 +176,11 @@ class HouseManager:
             tzinfo=dt_util.get_default_time_zone(),
         )
 
+    def remind_at(self, spec: ItemSpec) -> datetime:
+        return datetime.combine(
+            spec.due_date, spec.due_time or self.reminders.default_due, tzinfo=dt_util.get_default_time_zone()
+        )
+
     def is_done(self, uid: str) -> bool:
         return uid in self._data["completions"]
 
@@ -157,6 +202,9 @@ class HouseManager:
                     return member.id
         return None
 
+    def unit_holding(self, uid: str) -> str | None:
+        return next((u for u, specs in self.items.items() if any(s.uid == uid for s in specs)), None)
+
     def open_items(self, chore_id: str) -> list[OpenItem]:
         return [
             OpenItem(unit_id, spec)
@@ -164,6 +212,24 @@ class HouseManager:
             for spec in specs
             if spec.chore_id == chore_id and not self.is_done(spec.uid)
         ]
+
+    def tallies(self, week_start: date) -> dict[str, dict[str, int]]:
+        prefix = week_start.isoformat()
+        keys = ("done", "missed", "covered_for_others", "covered_by_others")
+        result = {u.id: dict.fromkeys(keys, 0) for u in self.house.units}
+        for uid, rec in self._data["completions"].items():
+            if not uid.startswith(prefix) or rec.get("unit") not in result:
+                continue
+            result[rec["unit"]]["done"] += 1
+            if rec.get("cover"):
+                result[rec["unit"]]["covered_by_others"] += 1
+                by = self.house.member(rec.get("by") or "")
+                if by and (by.unit or by.id) in result:
+                    result[by.unit or by.id]["covered_for_others"] += 1
+        for uid, unit_id in self._data["missed"].items():
+            if uid.startswith(prefix) and unit_id in result:
+                result[unit_id]["missed"] += 1
+        return result
 
     # --- commands ----------------------------------------------------------
 
@@ -173,22 +239,223 @@ class HouseManager:
         if spec is None or done == self.is_done(uid):
             return
         by = self.member_for_user(context.user_id if context else None)
+        by_member = self.house.member(by) if by else None
+        cover = bool(by_member and (by_member.unit or by_member.id) != unit_id)
         if done:
-            self._data["completions"][uid] = {"unit": unit_id, "by": by, "at": dt_util.now().isoformat()}
+            self._data["completions"][uid] = {
+                "unit": unit_id,
+                "by": by,
+                "at": dt_util.now().isoformat(),
+                "cover": cover,
+            }
         else:
             self._data["completions"].pop(uid, None)
         self._save()
-        payload = self._event(unit_id, spec) | {"completed_by": self._member_payload(by)}
+        payload = self._event(unit_id, spec) | {"completed_by": self._member_payload(by), "cover": cover}
         self.hass.bus.async_fire(EVENT_CHORE_COMPLETED if done else EVENT_CHORE_REOPENED, payload, context=context)
+        if done:
+            self._clear(uid)
+            if cover and by_member:
+                self._send_unit(
+                    unit_id, "Covered", f"{by_member.name} did “{spec.summary}” for you", tag=f"{uid}:cover"
+                )
         self._notify()
 
     @callback
     def async_swap(self, a: str, b: str) -> None:
-        key = self.week_start.isoformat()
-        self._data["swaps"].setdefault(key, []).append([a, b])
-        self._save()
+        self._data["swaps"].setdefault(self.week_start.isoformat(), []).append([a, b])
         self._refresh()
         self._notify()
+
+    @callback
+    def async_reassign(self, unit_id: str, uid: str, to_unit: str) -> None:
+        spec = next(s for s in self.items[unit_id] if s.uid == uid)
+        self._data["reassigned"][uid] = to_unit
+        self._data["reminders"].pop(uid, None)
+        self._refresh()
+        frm = self.house.unit(unit_id)
+        self.hass.bus.async_fire(
+            EVENT_CHORE_REASSIGNED, self._event(to_unit, spec) | {"from": self._unit_payload(unit_id)}
+        )
+        self._clear(uid)
+        self._send_unit(
+            to_unit, "Handed to you", f"{frm.name if frm else unit_id} handed you “{spec.summary}”", tag=uid, uid=uid
+        )
+        self._notify()
+
+    @callback
+    def async_snooze(self, uid: str) -> None:
+        state = self._data["reminders"].setdefault(uid, {})
+        state.pop("nudge", None)
+        state["snooze_until"] = (dt_util.now() + self.reminders.snooze).isoformat()
+        self._save()
+
+    # --- reminders ---------------------------------------------------------
+
+    @callback
+    def _process_reminders(self, now: datetime) -> None:
+        if self.reminders.is_quiet(now):
+            return
+        changed = False
+        for unit_id, specs in self.items.items():
+            unit = self.house.unit(unit_id)
+            if unit is None:
+                continue
+            for spec in specs:
+                if self.is_done(spec.uid):
+                    continue
+                sent = self._data["reminders"].setdefault(spec.uid, {})
+                due = self.remind_at(spec)
+                heads_up = spec.frequency in ("weekly", "fortnightly") and spec.due_date > self.week_start
+                for level in LEVELS:
+                    if level in sent:
+                        continue
+                    at = schedule(level, due, sent, self.reminders, heads_up)
+                    if at is None or now < at:
+                        continue
+                    if level == "heads_up" and now >= due:
+                        sent[level] = "skipped"
+                        changed = True
+                        continue
+                    if self._deliver(level, unit, spec, now):
+                        sent[level] = now.isoformat()
+                        changed = True
+                    break
+        if changed:
+            self._save()
+
+    def _deliver(self, level: str, unit: Unit, spec: ItemSpec, now: datetime) -> bool:
+        due = self.remind_at(spec)
+        if level == "escalate":
+            boss = self.house.member(self.reminders.escalate_to or "")
+            if boss is None or (boss.unit or boss.id) == unit.id:
+                return True
+            late = int((now - due).total_seconds() // 3600)
+            self._send(
+                boss,
+                f"{unit.name}: overdue",
+                f"“{spec.summary}” is still open ({late}h overdue)",
+                tag=spec.uid,
+                uid=spec.uid,
+            )
+        else:
+            reachable = [m for m in unit.members if m.notify and m.notify_target]
+            home = [m for m in reachable if self._is_home(m)]
+            if reachable and not home:
+                return False
+            title, message = {
+                "heads_up": ("Due tomorrow", spec.summary),
+                "due": ("Chore due", spec.summary + (f" (by {due:%H:%M})" if spec.due_time else "")),
+                "nudge": ("Reminder", f"Still open: {spec.summary}"),
+            }[level]
+            for member in home:
+                self._send(member, title, message, tag=spec.uid, uid=spec.uid)
+        self.hass.bus.async_fire(EVENT_REMINDER, self._event(unit.id, spec) | {"level": level})
+        return True
+
+    @callback
+    def _send_digest(self, now: datetime) -> None:
+        if (
+            self._data["digest_day"] == self.today.isoformat()
+            or now.time() < self.reminders.digest
+            or self.reminders.is_quiet(now)
+        ):
+            return
+        self._data["digest_day"] = self.today.isoformat()
+        kickoff = self.today == self.week_start
+        for unit in self.house.units:
+            today = [s for s in self.items.get(unit.id, []) if s.due_date == self.today and not self.is_done(s.uid)]
+            lines = [f"• {s.summary}" + (f" (by {s.due_time:%H:%M})" if s.due_time else "") for s in today]
+            groups = self.groups_of(unit.id)
+            if kickoff and groups:
+                lines.insert(0, f"New week: you've got {', '.join(groups)}.")
+            if lines:
+                self._send_unit(unit.id, "Today's chores", "\n".join(lines), tag="digest")
+                self.hass.bus.async_fire(
+                    EVENT_REMINDER,
+                    {
+                        "entry_id": self.entry.entry_id,
+                        "level": "digest",
+                        "unit": self._unit_payload(unit.id),
+                        "items": [s.summary for s in today],
+                    },
+                )
+        self._save()
+
+    def _week_summary(self, week_start: date) -> None:
+        tallies = self.tallies(week_start)
+        self.hass.bus.async_fire(EVENT_WEEK_SUMMARY, {"week_start": week_start.isoformat(), "units": tallies})
+        lines = []
+        for unit in self.house.units:
+            t = tallies[unit.id]
+            if not any(t.values()):
+                continue
+            parts = [f"{t['done']} done"]
+            if t["missed"]:
+                parts.append(f"{t['missed']} missed")
+            if t["covered_for_others"]:
+                parts.append(f"covered {t['covered_for_others']} for others")
+            if t["covered_by_others"]:
+                parts.append(f"{t['covered_by_others']} covered by others")
+            lines.append(f"{unit.name}: {', '.join(parts)}")
+        if lines:
+            for member in self.house.members:
+                if member.notify and member.notify_target:
+                    self._send(member, "Last week's chores", "\n".join(lines), tag="summary")
+
+    def _is_home(self, member: Member) -> bool:
+        state = self.hass.states.get(member.person) if member.person else None
+        return state is None or state.state == "home"
+
+    def _send_unit(self, unit_id: str, title: str, message: str, tag: str, uid: str | None = None) -> None:
+        unit = self.house.unit(unit_id)
+        for member in unit.members if unit else ():
+            if member.notify and member.notify_target:
+                self._send(member, title, message, tag=tag, uid=uid)
+
+    def _service(self, member: Member) -> tuple[str, str] | None:
+        if not member.notify_target:
+            return None
+        domain, service = member.notify_target.split(".", 1)
+        if self.hass.services.has_service(domain, service):
+            return domain, service
+        if member.notify_target not in self._warned:
+            self._warned.add(member.notify_target)
+            _LOGGER.warning("Shared House: %s has no %s service", member.name, member.notify_target)
+        return None
+
+    def _send(self, member: Member, title: str, message: str, tag: str, uid: str | None = None) -> None:
+        if (target := self._service(member)) is None:
+            return
+        data: dict[str, Any] = {"tag": tag, "group": DOMAIN}
+        if uid:
+            base = f"{ACTION_PREFIX}|{self.entry.entry_id}"
+            snooze = int(self.reminders.snooze.total_seconds() // 60)
+            data["actions"] = [
+                {"action": f"{base}|done|{uid}", "title": "Done"},
+                {"action": f"{base}|snooze|{uid}", "title": f"Snooze {snooze}m"},
+            ]
+        self.hass.async_create_task(
+            self.hass.services.async_call(*target, {"title": title, "message": message, "data": data})
+        )
+
+    def _clear(self, uid: str) -> None:
+        for member in self.house.members:
+            if member.notify and (target := self._service(member)):
+                self.hass.async_create_task(
+                    self.hass.services.async_call(*target, {"message": "clear_notification", "data": {"tag": uid}})
+                )
+
+    @callback
+    def _on_action(self, event: Event) -> None:
+        parts = str(event.data.get("action", "")).split("|", 3)
+        if len(parts) != 4 or parts[0] != ACTION_PREFIX or parts[1] != self.entry.entry_id:
+            return
+        verb, uid = parts[2], parts[3]
+        if verb == "snooze":
+            self.async_snooze(uid)
+        elif verb == "done" and (unit_id := self.unit_holding(uid)):
+            self.async_set_done(unit_id, uid, True, event.context)
 
     # --- helpers -----------------------------------------------------------
 
@@ -223,7 +490,7 @@ class HouseManager:
 
     def _prune(self) -> None:
         cutoff = (self.today - timedelta(days=HISTORY_DAYS)).isoformat()
-        for key in ("completions", "overdue", "swaps"):
+        for key in ("completions", "overdue", "swaps", "missed", "reassigned", "reminders"):
             self._data[key] = {k: v for k, v in self._data[key].items() if k[:10] >= cutoff}
 
     def _save(self) -> None:
