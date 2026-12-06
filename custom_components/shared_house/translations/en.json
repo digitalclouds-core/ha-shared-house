@@ -29,7 +29,7 @@
       },
       "groups": {
         "title": "Chore groups",
-        "description": "Groups rotate weekly between the units at home. Each: name, optional id, weight (relative effort), chores. Each chore: name, optional id, frequency (daily | weekly | fortnightly | as_needed), week (1 or 2: which week of the fortnight, counted from the first roster week), due (HH:MM), weekday (mon–sun), done. Sensor-triggered chores: when (an entity, or a list of {entity, state | not | below | above, label}), window (hours to complete, default 12), for (minutes the sensor must hold, default 10).",
+        "description": "Groups rotate weekly between the units at home. Each: name, optional id, weight (relative effort), optional owner (a unit or member id: the group never rotates), chores. Each chore: name, optional id, frequency (daily | weekly | fortnightly | monthly | as_needed), day (1–28, monthly only), week (1 or 2: which week of the fortnight, counted from the first roster week), due (HH:MM), weekday (mon–sun), done. Sensor-triggered chores: when (an entity, or a list of {entity, state | not | below | above, label}), window (hours to complete, default 12), for (minutes the sensor must hold, default 10).",
         "data": {
           "groups": "Chore groups"
         }

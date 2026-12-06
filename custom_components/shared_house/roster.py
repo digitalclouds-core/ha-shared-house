@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 from datetime import date, time, timedelta
 from typing import Any
 
-FREQUENCIES = ("daily", "weekly", "fortnightly", "as_needed")
+FREQUENCIES = ("daily", "weekly", "fortnightly", "monthly", "as_needed")
 RESIDENCIES = ("always", "alternate_weeks")
 WEEKDAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
 _ID = re.compile(r"^[a-z0-9_]+$")
@@ -57,6 +57,7 @@ class Chore:
     weekday: int | None = None
     done: str = ""
     week: int = 1
+    day: int = 1
     when: tuple[Trigger, ...] = ()
     window: timedelta = timedelta(hours=12)
     hold: timedelta = timedelta(minutes=10)
@@ -72,6 +73,7 @@ class Group:
     name: str
     weight: int = 1
     chores: tuple[Chore, ...] = ()
+    owner: str | None = None
 
 
 @dataclass(frozen=True)
@@ -146,6 +148,9 @@ class House:
         for m in self.members:
             grouped.setdefault(m.unit or m.id, []).append(m)
         object.__setattr__(self, "units", tuple(Unit(uid, tuple(ms)) for uid, ms in grouped.items()))
+        for group in self.groups:
+            if group.owner and self.unit_of(group.owner) is None:
+                raise RosterError(f"group '{group.name}': owner '{group.owner}' is not a member or unit")
 
     def member(self, member_id: str) -> Member | None:
         return next((m for m in self.members if m.id == member_id), None)
@@ -195,7 +200,7 @@ class House:
         rank = {m: i for i, m in enumerate(order)}
         load = dict.fromkeys(order, 0)
         result: dict[str, str] = {}
-        for group in sorted(self.groups, key=lambda g: -g.weight):
+        for group in sorted((g for g in self.groups if not g.owner), key=lambda g: -g.weight):
             who = min(order, key=lambda m: (load[m], rank[m]))
             result[group.id] = who
             load[who] += group.weight
@@ -205,7 +210,16 @@ class House:
                     result[gid] = b
                 elif who == b:
                     result[gid] = a
+        for group in self.groups:
+            owner = self.unit_of(group.owner) if group.owner else None
+            if owner and owner.id in present:
+                result[group.id] = owner.id
         return result
+
+    def monthly_due(self, chore: Chore, ws: date) -> bool:
+        """Whether the chore's day of the month falls in the roster week starting ws."""
+        end = ws + timedelta(days=6)
+        return any(ws <= date(d.year, d.month, chore.day) <= end for d in (ws, end))
 
     def items_for(self, unit_id: str, today: date, assignments: Mapping[str, str]) -> list[ItemSpec]:
         unit = self.unit(unit_id)
@@ -219,8 +233,10 @@ class House:
             for chore in group.chores:
                 if chore.frequency == "daily":
                     items.append(_spec(f"{ws}:{group.id}:{chore.id}:{today}", chore, today, group.id))
-                elif chore.frequency == "weekly" or (
-                    chore.frequency == "fortnightly" and self.fortnight_week(ws) == chore.week
+                elif (
+                    chore.frequency == "weekly"
+                    or (chore.frequency == "fortnightly" and self.fortnight_week(ws) == chore.week)
+                    or (chore.frequency == "monthly" and self.monthly_due(chore, ws))
                 ):
                     offset = 6 if chore.weekday is None else (chore.weekday - ws.weekday()) % 7
                     items.append(_spec(f"{ws}:{group.id}:{chore.id}", chore, ws + timedelta(days=offset), group.id))
@@ -317,9 +333,15 @@ def parse_chore(raw: Mapping[str, Any], where: str) -> Chore:
         raise RosterError(f"{where}: week must be 1 or 2")
     if week == 2 and freq != "fortnightly":
         raise RosterError(f"{where}: week only applies to fortnightly chores")
+    day = raw.get("day", 1)
+    if not isinstance(day, int) or not 1 <= day <= 28:
+        raise RosterError(f"{where}: day must be 1–28")
+    if day != 1 and freq != "monthly":
+        raise RosterError(f"{where}: day only applies to monthly chores")
     return Chore(
         id=_ident(raw.get("id") or _slug(name), where),
         week=week,
+        day=day,
         name=name,
         frequency=freq,
         due_time=_time(raw.get("due"), where),
@@ -405,6 +427,7 @@ def parse_groups(raw: Any) -> tuple[Group, ...]:
                 name=name,
                 weight=weight,
                 chores=parse_chores(g.get("chores"), where),
+                owner=_ident(g["owner"], f"{where} owner") if g.get("owner") else None,
             )
         )
     _unique([g.id for g in groups], "groups")

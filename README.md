@@ -74,6 +74,19 @@ snooze: 60
 
 When someone from another unit ticks your item, it's a **cover**: it's recorded, the owner is told ("Riley did … for you"), and it's counted in the weekly tallies. Ticks within your own unit aren't covers. `reassign_chore` hands an item to another unit beforehand, and that isn't counted as a cover. At each week rollover, everyone with a `notify_target` gets last week's summary: done, missed and covers per unit.
 
+## Owned groups and monthly chores
+
+A group with `owner:` (a unit or member id) never rotates. It stays with that unit whenever they're home, and it doesn't count towards the rotation's balance. Use it for chores that belong to one household unit, like the main ensuite.
+
+```yaml
+- name: Alex & Sam's own
+  owner: big_kids
+  chores:
+    - {name: Ensuite}                                   # weekly
+    - {name: Small bins, frequency: fortnightly}
+    - {name: Windows, frequency: monthly, day: 1}        # the roster week holding the 1st (day 1–28)
+```
+
 ## Sensor-triggered chores
 
 Give a chore `when:` and it appears only while a sensor says it's needed, on the list of whoever holds its group. It ticks itself off when the sensor clears.

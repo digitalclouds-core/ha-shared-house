@@ -271,3 +271,42 @@ def test_trigger_validation():
         parse_groups([{"name": "G", "chores": [{"name": "x", "when": [{"state": "on"}]}]}])
     with pytest.raises(RosterError, match="window"):
         parse_groups([{"name": "G", "chores": [{"name": "x", "when": "a.b", "window": 0}]}])
+
+
+def test_owned_group_stays_put_and_is_left_out_of_rotation():
+    groups = parse_groups([*DEFAULT_GROUPS, {"name": "Own", "owner": "jake", "chores": [{"name": "Ensuite"}]}])
+    members = parse_members(
+        [
+            {"name": "Jake", "unit": "parents"},
+            {"name": "Tanya", "unit": "parents"},
+            {"name": "Noah", "residency": "alternate_weeks", "home_from": "2026-12-07"},
+        ]
+    )
+    h = House(ANCHOR, members, groups)
+    plain = House(ANCHOR, members, parse_groups(DEFAULT_GROUPS))
+    for n in range(6):
+        a = h.assignments(week(n), [("parents", "noah")])
+        assert a["own"] == "parents"
+        assert {k: v for k, v in a.items() if k != "own"} == plain.assignments(week(n), [("parents", "noah")])
+
+
+def test_owned_group_needs_owner_home():
+    groups = parse_groups([{"id": "noahs", "name": "Noah's", "owner": "noah", "chores": [{"name": "Desk"}]}])
+    members = parse_members(
+        [{"name": "Jake"}, {"name": "Noah", "residency": "alternate_weeks", "home_from": "2026-12-07"}]
+    )
+    h = House(ANCHOR, members, groups)
+    assert h.assignments(week(0))["noahs"] == "noah" and "noahs" not in h.assignments(week(1))
+    with pytest.raises(RosterError, match="owner"):
+        House(ANCHOR, members, parse_groups([{"name": "X", "owner": "ghost"}]))
+
+
+def test_monthly_lands_in_the_week_holding_its_day():
+    groups = parse_groups([{"name": "G", "chores": [{"name": "Windows", "frequency": "monthly", "day": 15}]}])
+    h = House(ANCHOR, parse_members([{"name": "Jake"}]), groups)
+    weeks = [n for n in range(-1, 9) if h.items_for("jake", week(n), h.assignments(week(n)))]
+    assert [week(n) for n in weeks] == [date(2026, 12, 14), date(2027, 1, 11)]
+    with pytest.raises(RosterError, match="day must be"):
+        parse_groups([{"name": "G", "chores": [{"name": "x", "frequency": "monthly", "day": 31}]}])
+    with pytest.raises(RosterError, match="only applies to monthly"):
+        parse_groups([{"name": "G", "chores": [{"name": "x", "day": 3}]}])
