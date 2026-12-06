@@ -50,22 +50,17 @@
     }
   },
   "entity": {
-    "todo": {
-      "chores": {
-        "name": "{unit} chores"
-      }
-    },
-    "sensor": {
-      "assignee": {
-        "name": "{group}"
-      },
-      "unit_week": {
-        "name": "{unit} this week"
-      }
-    },
     "binary_sensor": {
       "in_residence": {
         "name": "{member} home this week"
+      },
+      "home": {
+        "name": "Home this week"
+      }
+    },
+    "sensor": {
+      "unit_week": {
+        "name": "This week"
       }
     },
     "calendar": {
@@ -169,7 +164,7 @@
       "entry_type": "Chore group",
       "initiate_flow": {
         "user": "Add chore group",
-        "reconfigure": "Edit chore group"
+        "reconfigure": "Edit group and chores"
       },
       "step": {
         "user": {
@@ -183,23 +178,43 @@
             "weight": "Relative effort, used to balance the rotation.",
             "owner": "Rotating groups move between units weekly; an owned group always stays with one unit."
           }
-        }
-      },
-      "error": {
-        "invalid": "{error}"
-      }
-    },
-    "chore": {
-      "entry_type": "Chore",
-      "initiate_flow": {
-        "user": "Add chore",
-        "reconfigure": "Edit chore"
-      },
-      "step": {
-        "user": {
+        },
+        "reconfigure": {
+          "title": "Chore group",
+          "menu_options": {
+            "details": "Group details",
+            "add_chore": "Add a chore",
+            "edit_chore": "Edit a chore",
+            "remove_chores": "Remove chores"
+          }
+        },
+        "details": {
+          "title": "Group details",
+          "data": {
+            "name": "Name",
+            "weight": "Effort",
+            "owner": "Who does it"
+          },
+          "data_description": {
+            "weight": "Relative effort, used to balance the rotation.",
+            "owner": "Rotating groups move between units weekly; an owned group always stays with one unit."
+          }
+        },
+        "edit_chore": {
+          "title": "Edit a chore",
+          "data": {
+            "chore": "Chore"
+          }
+        },
+        "remove_chores": {
+          "title": "Remove chores",
+          "data": {
+            "chores": "Chores to remove"
+          }
+        },
+        "chore": {
           "title": "Chore",
           "data": {
-            "group": "Group",
             "name": "Chore",
             "frequency": "How often",
             "done": "Done means"

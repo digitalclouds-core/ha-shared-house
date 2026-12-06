@@ -37,10 +37,8 @@ from .model import (
     CHANGEOVER,
     CONDITIONS,
     SENSOR,
-    SUB_CHORE,
     SUB_GROUP,
     SUB_MEMBER,
-    chore_subentry,
     subentries_from_v1,
     validate,
 )
@@ -93,7 +91,7 @@ def _unit_options(entry: ConfigEntry, exclude_member: str | None = None) -> list
 
 
 class SharedHouseConfigFlow(ConfigFlow, domain=DOMAIN):
-    VERSION = 2
+    VERSION = 3
 
     async def async_step_user(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         if user_input is not None:
@@ -121,7 +119,7 @@ class SharedHouseConfigFlow(ConfigFlow, domain=DOMAIN):
     @classmethod
     @callback
     def async_get_supported_subentry_types(cls, config_entry: ConfigEntry) -> dict[str, type[ConfigSubentryFlow]]:
-        return {SUB_MEMBER: MemberFlow, SUB_GROUP: GroupFlow, SUB_CHORE: ChoreFlow}
+        return {SUB_MEMBER: MemberFlow, SUB_GROUP: GroupFlow}
 
 
 class SharedHouseOptionsFlow(OptionsFlow):
@@ -217,7 +215,7 @@ class _Flow(ConfigSubentryFlow):
             for s in entry.subentries.values()
         )
         error = "That id is already taken; use a different name" if clash else None
-        error = error or validate(entry, replace, self.kind, self._data)
+        error = error or validate(entry, {replace: (self.kind, self._data)})
         if error:
             self._errors = {"base": "invalid"}
             self._placeholders = {"error": error}
@@ -277,81 +275,124 @@ class MemberFlow(_Flow):
 
 
 class GroupFlow(_Flow):
+    """A chore group: its details, plus a menu to add, edit or remove its chores."""
+
     kind = SUB_GROUP
 
-    async def async_step_user(self, user_input: dict[str, Any] | None = None) -> SubentryFlowResult:
-        if user_input is not None:
-            data = dict(user_input)
-            data["id"] = self._data.get("id") or _slug(data["name"])
-            data["weight"] = int(data["weight"])
-            data["owner"] = "" if data.get("owner") in (None, ROTATES) else data["owner"]
-            self._data = data
-            return await self._save(self.async_step_user)
+    def __init__(self) -> None:
+        super().__init__()
+        self._chore: dict[str, Any] = {}
+        self._index: int | None = None
+
+    @property
+    def _changeover(self) -> bool:
+        return bool(self._data.get(CHANGEOVER))
+
+    def _title(self) -> str:
+        return "Changeover day" if self._changeover else self._data["name"]
+
+    def _details_schema(self) -> vol.Schema:
         owners = [SelectOptionDict(value=ROTATES, label="Rotates between everyone")] + _unit_options(self._get_entry())
-        self._data.setdefault("weight", 1)
-        self._data["owner"] = self._data.get("owner") or ROTATES
-        schema = vol.Schema(
+        return vol.Schema(
             {
                 vol.Required("name"): TextSelector(),
                 vol.Required("weight"): _number(1, 10),
                 vol.Required("owner"): _select(owners),
             }
         )
-        return self._form("user", schema)
 
-
-class ChoreFlow(_Flow):
-    kind = SUB_CHORE
-
-    def _title(self) -> str:
-        return chore_subentry(self._data, self._group_name())["title"]
-
-    def _unique_id(self) -> str:
-        return f"{self._data['group']}:{self._data['id']}"
-
-    def _group_name(self) -> str:
-        if self._data["group"] == CHANGEOVER:
-            return "Changeover"
-        groups = {g["id"]: g["name"] for g in _subs(self._get_entry(), SUB_GROUP)}
-        return groups.get(self._data["group"], self._data["group"])
+    def _apply_details(self, user_input: dict[str, Any]) -> None:
+        self._data |= user_input
+        self._data["id"] = self._data.get("id") or _slug(user_input["name"])
+        self._data["weight"] = int(user_input["weight"])
+        self._data["owner"] = "" if user_input.get("owner") in (None, ROTATES) else user_input["owner"]
+        self._data.setdefault("chores", [])
 
     async def async_step_user(self, user_input: dict[str, Any] | None = None) -> SubentryFlowResult:
         if user_input is not None:
-            self._data |= user_input
-            self._data["id"] = self._data.get("id") or _slug(user_input["name"])
-            if self._data["group"] == CHANGEOVER:
-                return await self._save(self.async_step_user)
-            return await self.async_step_timing()
-        groups = [SelectOptionDict(value=g["id"], label=g["name"]) for g in _subs(self._get_entry(), SUB_GROUP)]
-        groups.append(SelectOptionDict(value=CHANGEOVER, label="Changeover day (part-time residents)"))
-        self._data.setdefault("frequency", "weekly")
-        schema = vol.Schema(
-            {
-                vol.Required("group"): _select(groups),
-                vol.Required("name"): TextSelector(),
-                vol.Required("frequency"): _select(list(FREQUENCIES), "frequency"),
-                vol.Optional("done"): TextSelector(),
-            }
+            self._apply_details(user_input)
+            return await self._save(self.async_step_user)
+        self._data.setdefault("weight", 1)
+        self._data["owner"] = self._data.get("owner") or ROTATES
+        return self._form("user", self._details_schema())
+
+    async def async_step_reconfigure(self, user_input: dict[str, Any] | None = None) -> SubentryFlowResult:
+        self._data = {**self._get_reconfigure_subentry().data}
+        self._data["chores"] = [dict(c) for c in self._data.get("chores") or ()]
+        options = [] if self._changeover else ["details"]
+        options.append("add_chore")
+        if self._data["chores"]:
+            options += ["edit_chore", "remove_chores"]
+        return self.async_show_menu(step_id="reconfigure", menu_options=options)
+
+    async def async_step_details(self, user_input: dict[str, Any] | None = None) -> SubentryFlowResult:
+        if user_input is not None:
+            self._apply_details(user_input)
+            return await self._save(self.async_step_details)
+        self._data["owner"] = self._data.get("owner") or ROTATES
+        return self._form("details", self._details_schema())
+
+    def _chore_options(self) -> list[SelectOptionDict]:
+        return [SelectOptionDict(value=str(i), label=c["name"]) for i, c in enumerate(self._data["chores"])]
+
+    async def async_step_add_chore(self, user_input: dict[str, Any] | None = None) -> SubentryFlowResult:
+        self._chore, self._index = {"frequency": "weekly"}, None
+        return await self.async_step_chore()
+
+    async def async_step_edit_chore(self, user_input: dict[str, Any] | None = None) -> SubentryFlowResult:
+        if user_input is not None:
+            self._index = int(user_input["chore"])
+            self._chore = dict(self._data["chores"][self._index])
+            return await self.async_step_chore()
+        return self.async_show_form(
+            step_id="edit_chore", data_schema=vol.Schema({vol.Required("chore"): _select(self._chore_options())})
         )
-        return self._form("user", schema)
+
+    async def async_step_remove_chores(self, user_input: dict[str, Any] | None = None) -> SubentryFlowResult:
+        if user_input is not None:
+            drop = {int(i) for i in user_input["chores"]}
+            self._data["chores"] = [c for i, c in enumerate(self._data["chores"]) if i not in drop]
+            return await self._save(self.async_step_remove_chores)
+        config = SelectSelectorConfig(options=self._chore_options(), multiple=True, mode=SelectSelectorMode.LIST)
+        return self.async_show_form(
+            step_id="remove_chores", data_schema=vol.Schema({vol.Required("chores"): SelectSelector(config)})
+        )
+
+    async def async_step_chore(self, user_input: dict[str, Any] | None = None) -> SubentryFlowResult:
+        if user_input is not None:
+            self._chore |= user_input
+            if self._changeover or self._chore["frequency"] == "as_needed":
+                return await self._store_chore(self.async_step_chore)
+            return await self.async_step_timing()
+        fields: dict[Any, Any] = {vol.Required("name"): TextSelector()}
+        if not self._changeover:
+            fields[vol.Required("frequency")] = _select(list(FREQUENCIES), "frequency")
+        fields[vol.Optional("done")] = TextSelector()
+        errors, self._errors = self._errors, {}
+        return self.async_show_form(
+            step_id="chore",
+            data_schema=self.add_suggested_values_to_schema(vol.Schema(fields), self._chore),
+            errors=errors,
+            description_placeholders=self._placeholders,
+        )
 
     async def async_step_timing(self, user_input: dict[str, Any] | None = None) -> SubentryFlowResult:
-        freq = self._data["frequency"]
-        if user_input is not None or freq == "as_needed":
-            data = {k: v for k, v in self._data.items() if k in ("id", "group", "name", "frequency", "done")}
-            data |= user_input or {}
-            if data.get("weekday") in (None, END):
-                data.pop("weekday", None)
+        chore = self._chore
+        freq = chore["frequency"]
+        if user_input is not None:
+            kept = {k: v for k, v in chore.items() if k in ("id", "name", "frequency", "done")}
+            self._chore = kept | user_input
+            if self._chore.get("weekday") in (None, END):
+                self._chore.pop("weekday", None)
             for key in ("day", "hold"):
-                if key in data:
-                    data[key] = int(data[key])
-            self._data = data
-            return await self._save(self.async_step_timing)
+                if key in self._chore:
+                    self._chore[key] = int(self._chore[key])
+            return await self._store_chore(self.async_step_timing)
         fields: dict[Any, Any] = {}
         if freq == SENSOR:
-            self._data.setdefault("condition", "on")
-            self._data.setdefault("window", 12)
-            self._data.setdefault("hold", 10)
+            chore.setdefault("condition", "on")
+            chore.setdefault("window", 12)
+            chore.setdefault("hold", 10)
             fields = {
                 vol.Required("sensors"): EntitySelector(EntitySelectorConfig(multiple=True)),
                 vol.Required("condition"): _select(list(CONDITIONS), "condition"),
@@ -363,13 +404,36 @@ class ChoreFlow(_Flow):
             }
         else:
             if freq == "fortnightly":
-                self._data.setdefault("week", "1")
+                chore["week"] = str(chore.get("week", "1"))
                 fields[vol.Required("week")] = _select(["1", "2"], "week")
             if freq == "monthly":
-                self._data.setdefault("day", 1)
+                chore.setdefault("day", 1)
                 fields[vol.Required("day")] = _number(1, 28)
             if freq in ("weekly", "fortnightly", "monthly"):
-                self._data["weekday"] = self._data.get("weekday") or END
+                chore["weekday"] = chore.get("weekday") or END
                 fields[vol.Required("weekday")] = _select([END, *WEEKDAYS], "weekday")
             fields[vol.Optional("due")] = TimeSelector()
-        return self._form("timing", vol.Schema(fields))
+        errors, self._errors = self._errors, {}
+        return self.async_show_form(
+            step_id="timing",
+            data_schema=self.add_suggested_values_to_schema(vol.Schema(fields), chore),
+            errors=errors,
+            description_placeholders=self._placeholders,
+        )
+
+    async def _store_chore(self, show: Any) -> SubentryFlowResult:
+        chore = self._chore
+        if self._changeover:
+            chore = {k: v for k, v in chore.items() if k in ("id", "name", "done")}
+        chore["id"] = chore.get("id") or _slug(chore["name"])
+        chores = list(self._data["chores"])
+        if any(c["id"] == chore["id"] for i, c in enumerate(chores) if i != self._index):
+            self._errors = {"base": "invalid"}
+            self._placeholders = {"error": f"This group already has a chore called '{chore['name']}'"}
+            return await show()
+        if self._index is None:
+            chores.append(chore)
+        else:
+            chores[self._index] = chore
+        self._data["chores"] = chores
+        return await self._save(show)

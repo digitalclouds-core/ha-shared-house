@@ -115,16 +115,47 @@ async def test_week_rollover_and_swap(hass: HomeAssistant, entry, freezer: Froze
 
 
 async def test_v1_options_migrate_to_subentries(hass: HomeAssistant, entry) -> None:
-    assert entry.version == 2 and set(entry.options) == set()
+    assert entry.version == 3 and set(entry.options) == set()
     kinds = [s.subentry_type for s in entry.subentries.values()]
-    assert kinds.count("member") == 3 and kinds.count("group") == 3 and kinds.count("chore") == 19
-    titles = {s.title for s in entry.subentries.values()}
-    assert {
-        "Jake",
-        "Kitchen",
-        "Kitchen: Unload the dishwasher",
-        "Changeover: Room tidy, bed stripped, linen in the wash",
-    } <= titles
+    assert kinds.count("member") == 3 and kinds.count("group") == 4 and "chore" not in kinds
+    groups = {s.title: s.data for s in entry.subentries.values() if s.subentry_type == "group"}
+    assert len(groups["Kitchen"]["chores"]) == 6 and len(groups["Changeover day"]["chores"]) == 3
+
+
+async def test_v2_chore_subentries_fold_into_groups(hass: HomeAssistant, freezer: FrozenDateTimeFactory) -> None:
+    await hass.config.async_set_time_zone("Australia/Brisbane")
+    freezer.move_to(datetime(2026, 12, 8, 8, 0, tzinfo=dt_util.get_time_zone("Australia/Brisbane")))
+    sub = lambda kind, title, uid, data: {"subentry_type": kind, "title": title, "unique_id": uid, "data": data}  # noqa: E731
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        title="Home",
+        version=2,
+        data={"week_anchor": "2026-12-07"},
+        subentries_data=[
+            sub("member", "Jake", "jake", {"id": "jake", "name": "Jake"}),
+            sub("group", "Kitchen", "kitchen", {"id": "kitchen", "name": "Kitchen", "weight": 3, "owner": ""}),
+            sub(
+                "chore",
+                "Kitchen: Unload",
+                "kitchen:unload",
+                {"id": "unload", "group": "kitchen", "name": "Unload", "frequency": "daily", "due": "09:00"},
+            ),
+            sub(
+                "chore",
+                "Changeover: Sheets",
+                "changeover:sheets",
+                {"id": "sheets", "group": "changeover", "name": "Sheets"},
+            ),
+        ],
+    )
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    assert entry.version == 3
+    groups = {s.title: s.data for s in entry.subentries.values() if s.subentry_type == "group"}
+    assert groups["Kitchen"]["chores"] == [{"id": "unload", "name": "Unload", "frequency": "daily", "due": "09:00"}]
+    assert groups["Changeover day"]["chores"] == [{"id": "sheets", "name": "Sheets"}]
+    assert hass.states.get("todo.home_jake_chores").state == "1"
 
 
 async def _sub(hass, entry, kind, *steps, subentry_id=None):
@@ -167,34 +198,69 @@ async def test_member_form(hass: HomeAssistant, entry) -> None:
     assert "already taken" in dupe["description_placeholders"]["error"]
 
 
-async def test_chore_form_add_and_edit(hass: HomeAssistant, entry) -> None:
+def _group_id(entry, title):
+    return next(sid for sid, s in entry.subentries.items() if s.title == title)
+
+
+async def test_chores_live_inside_their_group(hass: HomeAssistant, entry) -> None:
+    kitchen = _group_id(entry, "Kitchen")
+    menu = await _sub(hass, entry, "group", subentry_id=kitchen)
+    assert menu["type"] is FlowResultType.MENU
+    assert menu["menu_options"] == ["details", "add_chore", "edit_chore", "remove_chores"]
     done = await _sub(
         hass,
         entry,
-        "chore",
-        {"group": "kitchen", "name": "Windows", "frequency": "monthly"},
+        "group",
+        {"next_step_id": "add_chore"},
+        {"name": "Windows", "frequency": "monthly"},
         {"day": 10, "weekday": "__end__"},
+        subentry_id=kitchen,
     )
-    assert done["type"] is FlowResultType.CREATE_ENTRY
-    sub = next(s for s in entry.subentries.values() if s.title == "Kitchen: Windows")
-    assert sub.data["day"] == 10 and "weekday" not in sub.data
+    assert done["reason"] == "reconfigure_successful"
+    windows = entry.subentries[kitchen].data["chores"][-1]
+    assert windows["day"] == 10 and "weekday" not in windows
+    dupe = await _sub(
+        hass,
+        entry,
+        "group",
+        {"next_step_id": "add_chore"},
+        {"name": "Windows", "frequency": "as_needed"},
+        subentry_id=kitchen,
+    )
+    assert "already has" in dupe["description_placeholders"]["error"]
+    last = str(len(entry.subentries[kitchen].data["chores"]) - 1)
     edit = await _sub(
         hass,
         entry,
-        "chore",
-        {"group": "kitchen", "name": "Windows", "frequency": "sensor"},
+        "group",
+        {"next_step_id": "edit_chore"},
+        {"chore": last},
+        {"name": "Windows", "frequency": "sensor"},
         {"sensors": ["binary_sensor.dirty"], "condition": "on", "window": 6, "hold": 0},
-        subentry_id=sub.subentry_id,
+        subentry_id=kitchen,
     )
-    assert edit["type"] is FlowResultType.ABORT and edit["reason"] == "reconfigure_successful"
-    data = entry.subentries[sub.subentry_id].data
-    assert data["frequency"] == "sensor" and "day" not in data and data["hold"] == 0
+    assert edit["reason"] == "reconfigure_successful"
+    windows = entry.subentries[kitchen].data["chores"][-1]
+    assert windows["frequency"] == "sensor" and "day" not in windows and windows["hold"] == 0
+    await _sub(hass, entry, "group", {"next_step_id": "remove_chores"}, {"chores": [last]}, subentry_id=kitchen)
+    assert len(entry.subentries[kitchen].data["chores"]) == 6
+    changeover = await _sub(hass, entry, "group", subentry_id=_group_id(entry, "Changeover day"))
+    assert changeover["menu_options"] == ["add_chore", "edit_chore", "remove_chores"]
 
 
 async def test_group_owner_form(hass: HomeAssistant, entry) -> None:
     await _sub(hass, entry, "group", {"name": "Own", "weight": 1, "owner": "parents"})
-    await _sub(hass, entry, "chore", {"group": "own", "name": "Ensuite", "frequency": "weekly"}, {"weekday": "__end__"})
-    assert hass.states.get("sensor.home_own").state == "Jake & Tanya"
+    await _sub(
+        hass,
+        entry,
+        "group",
+        {"next_step_id": "add_chore"},
+        {"name": "Ensuite", "frequency": "weekly"},
+        {"weekday": "__end__"},
+        subentry_id=_group_id(entry, "Own"),
+    )
+    own = hass.states.get("sensor.home_own")
+    assert own.state == "Jake & Tanya" and own.attributes["chores"] == ["Ensuite"]
 
 
 async def test_settings_forms(hass: HomeAssistant, entry) -> None:
@@ -225,4 +291,4 @@ async def test_new_install_gets_default_roster(hass: HomeAssistant, entry) -> No
     )
     assert created["type"] is FlowResultType.CREATE_ENTRY
     new = created["result"]
-    assert sorted(s.subentry_type for s in new.subentries.values()).count("group") == len(SHIPPED_GROUPS)
+    assert [s.subentry_type for s in new.subentries.values()].count("group") == len(SHIPPED_GROUPS) + 1

@@ -7,7 +7,7 @@ from typing import Any
 
 from homeassistant.config_entries import ConfigEntry, ConfigSubentryData
 
-from .const import CONF_REMINDERS, CONF_WEEK_ANCHOR, DOMAIN
+from .const import CONF_REMINDERS, CONF_WEEK_ANCHOR
 from .reminders import ReminderSettings, parse_reminders
 from .roster import House, RosterError, _date, _slug, parse_groups, parse_members
 
@@ -25,10 +25,10 @@ def _split(text: Any) -> list[str]:
     return [t.strip() for t in str(text or "").split(",") if t.strip()]
 
 
-def chore_raw(data: Mapping[str, Any]) -> dict[str, Any]:
+def chore_raw(data: Mapping[str, Any], changeover: bool = False) -> dict[str, Any]:
     """Form-shaped chore data to the roster's raw chore dict."""
     raw: dict[str, Any] = {"id": data["id"], "name": data["name"], "done": data.get("done") or ""}
-    if data.get("group") == CHANGEOVER:
+    if changeover or data.get("group") == CHANGEOVER:
         return raw
     freq = data.get("frequency", "weekly")
     if freq == SENSOR:
@@ -57,15 +57,14 @@ def chore_raw(data: Mapping[str, Any]) -> dict[str, Any]:
     return raw
 
 
-def chore_form(raw: Mapping[str, Any], group: str) -> dict[str, Any]:
-    """A raw chore dict (v1 options) to form-shaped subentry data."""
+def chore_form(raw: Mapping[str, Any], changeover: bool = False) -> dict[str, Any]:
+    """A raw chore dict (v1 options) to form-shaped chore data."""
     data: dict[str, Any] = {
         "id": raw.get("id") or _slug(str(raw["name"])),
-        "group": group,
         "name": raw["name"],
         "done": raw.get("done") or "",
     }
-    if group == CHANGEOVER:
+    if changeover:
         return data
     when = raw.get("when")
     if not when:
@@ -100,21 +99,16 @@ def raw_config(
     subentries: Iterable[tuple[str, Mapping[str, Any]]],
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
     """(members, groups with chores, changeover chores) from (subentry_type, data) pairs."""
-    members, groups, chores = [], {}, []
+    members, groups, changeover = [], [], []
     for kind, data in subentries:
         if kind == SUB_MEMBER:
             members.append({k: v for k, v in data.items() if v not in (None, "")})
+        elif kind == SUB_GROUP and data.get(CHANGEOVER):
+            changeover.extend(chore_raw(c, changeover=True) for c in data.get("chores") or ())
         elif kind == SUB_GROUP:
-            groups[data["id"]] = {k: v for k, v in data.items() if v not in (None, "")} | {"chores": []}
-        elif kind == SUB_CHORE:
-            chores.append(data)
-    changeover = []
-    for data in chores:
-        if data.get("group") == CHANGEOVER:
-            changeover.append(chore_raw(data))
-        elif data.get("group") in groups:
-            groups[data["group"]]["chores"].append(chore_raw(data))
-    return members, list(groups.values()), changeover
+            group = {k: v for k, v in data.items() if k != "chores" and v not in (None, "")}
+            groups.append(group | {"chores": [chore_raw(c) for c in data.get("chores") or ()]})
+    return members, groups, changeover
 
 
 def build(
@@ -141,45 +135,66 @@ def build_entry(entry: ConfigEntry) -> tuple[House, ReminderSettings]:
     return build(opts[CONF_WEEK_ANCHOR], opts.get(CONF_REMINDERS), entry_pairs(entry))
 
 
+def member_subentry(m: Mapping[str, Any]) -> ConfigSubentryData:
+    data = dict(m) | {"id": m.get("id") or _slug(str(m["name"]))}
+    return {"subentry_type": SUB_MEMBER, "title": str(m["name"]), "unique_id": data["id"], "data": data}
+
+
+def group_subentry(data: Mapping[str, Any]) -> ConfigSubentryData:
+    title = "Changeover day" if data.get(CHANGEOVER) else str(data["name"])
+    return {"subentry_type": SUB_GROUP, "title": title, "unique_id": data["id"], "data": dict(data)}
+
+
+def changeover_group(chores: Iterable[Mapping[str, Any]]) -> dict[str, Any]:
+    return {"id": CHANGEOVER, "name": "Changeover day", CHANGEOVER: True, "chores": list(chores)}
+
+
 def subentries_from_v1(
     members: list[Mapping[str, Any]], groups: list[Mapping[str, Any]], changeover: list[Mapping[str, Any]]
 ) -> list[ConfigSubentryData]:
     """v1 YAML options to subentries, in the same order."""
-    result: list[ConfigSubentryData] = []
-    for m in members:
-        data = dict(m) | {"id": m.get("id") or _slug(str(m["name"]))}
-        result.append({"subentry_type": SUB_MEMBER, "title": str(m["name"]), "unique_id": data["id"], "data": data})
+    result = [member_subentry(m) for m in members]
     for g in groups:
-        gid = g.get("id") or _slug(str(g["name"]))
-        data = {"id": gid, "name": g["name"], "weight": g.get("weight", 1), "owner": g.get("owner") or ""}
-        result.append({"subentry_type": SUB_GROUP, "title": str(g["name"]), "unique_id": gid, "data": data})
-        for c in g.get("chores") or []:
-            form = chore_form(c, gid)
-            result.append(chore_subentry(form, str(g["name"])))
-    for c in changeover:
-        result.append(chore_subentry(chore_form(c, CHANGEOVER), "Changeover"))
+        data = {
+            "id": g.get("id") or _slug(str(g["name"])),
+            "name": g["name"],
+            "weight": g.get("weight", 1),
+            "owner": g.get("owner") or "",
+            "chores": [chore_form(c) for c in g.get("chores") or ()],
+        }
+        result.append(group_subentry(data))
+    result.append(group_subentry(changeover_group(chore_form(c, changeover=True) for c in changeover)))
     return result
 
 
-def chore_subentry(data: Mapping[str, Any], group_name: str) -> ConfigSubentryData:
-    return {
-        "subentry_type": SUB_CHORE,
-        "title": f"{group_name}: {data['name']}",
-        "unique_id": f"{data['group']}:{data['id']}",
-        "data": dict(data),
-    }
+def fold_v2(subentries: Iterable[tuple[str, str, Mapping[str, Any]]]) -> tuple[dict[str, dict[str, Any]], list[str]]:
+    """v2 chore subentries folded into their groups: ({group subentry id: new data}, chore subentry ids)."""
+    items = list(subentries)
+    groups = {data["id"]: (sid, dict(data) | {"chores": []}) for sid, kind, data in items if kind == SUB_GROUP}
+    changeover: list[dict[str, Any]] = []
+    chore_ids = []
+    for sid, kind, data in items:
+        if kind != SUB_CHORE:
+            continue
+        chore_ids.append(sid)
+        chore = {k: v for k, v in data.items() if k != "group"}
+        if data.get("group") == CHANGEOVER:
+            changeover.append(chore)
+        elif data.get("group") in groups:
+            groups[data["group"]][1]["chores"].append(chore)
+    updates = {sid: data for sid, data in groups.values()}
+    updates[""] = changeover_group(changeover)
+    return updates, chore_ids
 
 
-def validate(entry: ConfigEntry, replace: str | None, kind: str, data: Mapping[str, Any]) -> str | None:
-    """The roster error the change would cause, or None. `replace` is the edited subentry id."""
-    pairs = [(s.subentry_type, s.data) for sid, s in entry.subentries.items() if sid != replace]
-    pairs.append((kind, data))
+def validate(entry: ConfigEntry, changes: Mapping[str | None, tuple[str, Mapping[str, Any]]]) -> str | None:
+    """The roster error the changes would cause, or None. Keys are subentry ids (None: a new one)."""
+    pairs = [changes.get(sid, (s.subentry_type, s.data)) for sid, s in entry.subentries.items()]
+    if None in changes:
+        pairs.append(changes[None])
     opts = {**entry.data, **entry.options}
     try:
         build(opts[CONF_WEEK_ANCHOR], opts.get(CONF_REMINDERS), pairs)
     except RosterError as err:
         return str(err)
     return None
-
-
-__all__ = ["DOMAIN"]

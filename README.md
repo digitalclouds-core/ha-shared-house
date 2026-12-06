@@ -15,10 +15,10 @@ Everything is set up with forms on the integration's page (Settings → Devices 
 
 - **+ Add member:** name, person, who they share chores with (their unit), whether they live there full time or week on/week off, and the phone that gets their reminders.
 - **+ Add chore group:** name, effort (used to balance the rotation), and whether it rotates or always belongs to one unit.
-- **+ Add chore:** which group, how often (daily, weekly, fortnightly, monthly, standing duty, or when a sensor says so), then when it's due. Chores in the **Changeover day** group appear on the last day of a part-time member's week.
+- **Chores live inside their group.** Open a group to get *Group details*, *Add a chore*, *Edit a chore* or *Remove chores*. Each chore has how often (daily, weekly, fortnightly, monthly, standing duty, or when a sensor says so) and when it's due. Chores in the **Changeover day** group appear on the last day of a part-time member's week.
 - **Configure:** the roster week's start day and the reminder times.
 
-Each item has its own Edit and Delete. Every change is checked against the whole roster before it's saved. Installs from v0.6 and earlier convert their YAML settings into these items automatically.
+Every change is checked against the whole roster before it's saved. Each group and each unit also gets its own device (the group's "who has it" sensor; the unit's list, tally and residency), shown under its settings item. Older installs convert automatically.
 
 ## Reminders
 

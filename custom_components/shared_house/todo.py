@@ -9,7 +9,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from . import SharedHouseConfigEntry
-from .entity import SharedHouseEntity
+from .entity import SharedHouseEntity, add_by_subentry, unit_device
 from .roster import Unit
 
 
@@ -17,17 +17,19 @@ async def async_setup_entry(
     hass: HomeAssistant, entry: SharedHouseConfigEntry, async_add_entities: AddConfigEntryEntitiesCallback
 ) -> None:
     manager = entry.runtime_data
-    async_add_entities(UnitChores(manager, u) for u in manager.house.units)
+    add_by_subentry(
+        async_add_entities, ((UnitChores(manager, u), unit_device(manager, u)[1]) for u in manager.house.units)
+    )
 
 
 class UnitChores(SharedHouseEntity, TodoListEntity):
     _attr_supported_features = TodoListEntityFeature.UPDATE_TODO_ITEM
-    _attr_translation_key = "chores"
+    _attr_name = None
+    domain = "todo"
 
     def __init__(self, manager, unit: Unit) -> None:
-        super().__init__(manager, f"{unit.id}_chores")
+        super().__init__(manager, f"{unit.id}_chores", unit_device(manager, unit)[0], f"{unit.name} chores")
         self.house_unit = unit
-        self._attr_translation_placeholders = {"unit": unit.name}
 
     def _update_attrs(self) -> None:
         items = []

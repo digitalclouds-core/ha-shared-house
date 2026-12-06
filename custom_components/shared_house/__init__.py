@@ -5,7 +5,7 @@ from __future__ import annotations
 from types import MappingProxyType
 
 import probatio as vol
-from homeassistant.config_entries import ConfigEntry, ConfigSubentry
+from homeassistant.config_entries import ConfigEntry, ConfigSubentry, ConfigSubentryData
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant, ServiceCall, callback
 from homeassistant.exceptions import ConfigEntryError, ServiceValidationError
@@ -26,7 +26,7 @@ from .const import (
     SERVICE_SWAP,
 )
 from .manager import HouseManager
-from .model import subentries_from_v1
+from .model import fold_v2, group_subentry, subentries_from_v1
 from .roster import RosterError
 
 PLATFORMS = [Platform.BINARY_SENSOR, Platform.CALENDAR, Platform.SENSOR, Platform.TODO]
@@ -64,8 +64,20 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     return True
 
 
+def _add(hass: HomeAssistant, entry: ConfigEntry, sub: ConfigSubentryData) -> None:
+    hass.config_entries.async_add_subentry(
+        entry,
+        ConfigSubentry(
+            data=MappingProxyType(sub["data"]),
+            subentry_type=sub["subentry_type"],
+            title=sub["title"],
+            unique_id=sub["unique_id"],
+        ),
+    )
+
+
 async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
-    if entry.version > 2:
+    if entry.version > 3:
         return False
     if entry.version == 1:
         opts = {**entry.data, **entry.options}
@@ -74,14 +86,18 @@ async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             opts.get(CONF_GROUPS, DEFAULT_GROUPS),
             opts.get(CONF_CHANGEOVER, DEFAULT_CHANGEOVER),
         ):
-            hass.config_entries.async_add_subentry(
-                entry,
-                ConfigSubentry(
-                    data=MappingProxyType(sub["data"]), **{k: sub[k] for k in ("subentry_type", "title", "unique_id")}
-                ),
-            )
+            _add(hass, entry, sub)
         options = {k: v for k, v in entry.options.items() if k in (CONF_WEEK_ANCHOR, CONF_REMINDERS)}
-        hass.config_entries.async_update_entry(entry, options=options, version=2)
+        hass.config_entries.async_update_entry(entry, options=options, version=3)
+    elif entry.version == 2:
+        updates, chores = fold_v2((sid, s.subentry_type, s.data) for sid, s in entry.subentries.items())
+        for sid in chores:
+            hass.config_entries.async_remove_subentry(entry, sid)
+        changeover = updates.pop("")
+        for sid, data in updates.items():
+            hass.config_entries.async_update_subentry(entry, entry.subentries[sid], data=data)
+        _add(hass, entry, group_subentry(changeover))
+        hass.config_entries.async_update_entry(entry, version=3)
     return True
 
 

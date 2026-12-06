@@ -9,7 +9,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from . import SharedHouseConfigEntry
-from .entity import SharedHouseEntity
+from .entity import SharedHouseEntity, add_by_subentry, member_device
 from .roster import Member
 
 
@@ -17,15 +17,25 @@ async def async_setup_entry(
     hass: HomeAssistant, entry: SharedHouseConfigEntry, async_add_entities: AddConfigEntryEntitiesCallback
 ) -> None:
     manager = entry.runtime_data
-    async_add_entities(InResidence(manager, m) for m in manager.house.members)
+    add_by_subentry(
+        async_add_entities, ((InResidence(manager, m), member_device(manager, m.id)[1]) for m in manager.house.members)
+    )
 
 
 class InResidence(SharedHouseEntity, BinarySensorEntity):
-    _attr_translation_key = "in_residence"
+    domain = "binary_sensor"
 
     def __init__(self, manager, member: Member) -> None:
-        super().__init__(manager, f"{member.id}_in_residence")
+        unit = manager.house.unit_of(member.id)
+        super().__init__(
+            manager,
+            f"{member.id}_in_residence",
+            member_device(manager, member.id)[0],
+            f"{member.name} home this week",
+        )
         self.member = member
+        alone = unit is not None and len(unit.members) == 1
+        self._attr_translation_key = "home" if alone else "in_residence"
         self._attr_translation_placeholders = {"member": member.name}
 
     def _update_attrs(self) -> None:

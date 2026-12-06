@@ -30,11 +30,12 @@ def _as_date(value: date | datetime) -> date:
 
 
 class RosterCalendar(SharedHouseEntity, CalendarEntity):
+    domain = "calendar"
     _attr_translation_key = "roster"
     _attr_supported_features = CalendarEntityFeature.CREATE_EVENT | CalendarEntityFeature.DELETE_EVENT
 
     def __init__(self, manager) -> None:
-        super().__init__(manager, "roster")
+        super().__init__(manager, "roster", object_id="roster")
 
     def _update_attrs(self) -> None:
         pass

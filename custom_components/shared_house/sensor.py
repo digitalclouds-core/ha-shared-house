@@ -7,7 +7,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from . import SharedHouseConfigEntry
-from .entity import SharedHouseEntity
+from .entity import SharedHouseEntity, add_by_subentry, group_device, unit_device
 from .roster import Group, Unit
 
 
@@ -15,21 +15,22 @@ async def async_setup_entry(
     hass: HomeAssistant, entry: SharedHouseConfigEntry, async_add_entities: AddConfigEntryEntitiesCallback
 ) -> None:
     manager = entry.runtime_data
-    async_add_entities(
+    add_by_subentry(
+        async_add_entities,
         [
-            *(GroupAssignee(manager, g) for g in manager.house.groups),
-            *(UnitWeek(manager, u) for u in manager.house.units),
-        ]
+            *((GroupAssignee(manager, g), group_device(manager, g)[1]) for g in manager.house.groups),
+            *((UnitWeek(manager, u), unit_device(manager, u)[1]) for u in manager.house.units),
+        ],
     )
 
 
 class GroupAssignee(SharedHouseEntity, SensorEntity):
-    _attr_translation_key = "assignee"
+    _attr_name = None
+    domain = "sensor"
 
     def __init__(self, manager, group: Group) -> None:
-        super().__init__(manager, f"group_{group.id}")
+        super().__init__(manager, f"group_{group.id}", group_device(manager, group)[0], group.name)
         self.chore_group = group
-        self._attr_translation_placeholders = {"group": group.name}
 
     def _update_attrs(self) -> None:
         unit = self.manager.house.unit(self.manager.assignments.get(self.chore_group.id, ""))
@@ -46,12 +47,12 @@ class UnitWeek(SharedHouseEntity, SensorEntity):
     """Chores a unit has done this roster week, with misses and covers."""
 
     _attr_translation_key = "unit_week"
+    domain = "sensor"
     _attr_native_unit_of_measurement = "chores"
 
     def __init__(self, manager, unit: Unit) -> None:
-        super().__init__(manager, f"{unit.id}_week")
+        super().__init__(manager, f"{unit.id}_week", unit_device(manager, unit)[0], f"{unit.name} this week")
         self.house_unit = unit
-        self._attr_translation_placeholders = {"unit": unit.name}
 
     def _update_attrs(self) -> None:
         tally = self.manager.tallies(self.manager.week_start)[self.house_unit.id]
