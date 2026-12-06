@@ -105,7 +105,7 @@ async def test_escalates_to_jake_not_within_own_unit(hass, setup, freezer) -> No
 
 async def test_waits_until_home_and_respects_quiet_hours(hass, setup, freezer) -> None:
     _, _, noah = setup
-    hass.states.async_set("person.noah", "not_home")
+    hass.states.async_set("person.noah", "Work")
     await tick(hass, freezer, at(8, 18, 5))
     assert not titled(noah, "Chore due")
     hass.states.async_set("person.noah", "home")
@@ -173,3 +173,10 @@ async def test_missed_and_week_summary(hass, setup, freezer) -> None:
     await tick(hass, freezer, at(14, 0, 0).replace(second=6))
     assert summaries and summaries[0].data["units"]["parents"]["missed"] >= 2
     assert "Jake & Tanya:" in titled(jake, "Last week's chores")[0]["message"]
+
+
+async def test_unknown_presence_does_not_block(hass, setup, freezer) -> None:
+    _, _, noah = setup
+    hass.states.async_set("person.noah", "unknown")
+    await tick(hass, freezer, at(8, 18, 5))
+    assert titled(noah, "Chore due")

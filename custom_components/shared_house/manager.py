@@ -9,6 +9,7 @@ from datetime import date, datetime, timedelta
 from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
+from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN
 from homeassistant.core import CALLBACK_TYPE, Context, Event, HomeAssistant, callback
 from homeassistant.helpers.event import async_track_time_change, async_track_time_interval
 from homeassistant.helpers.storage import Store
@@ -405,7 +406,7 @@ class HouseManager:
 
     def _is_home(self, member: Member) -> bool:
         state = self.hass.states.get(member.person) if member.person else None
-        return state is None or state.state == "home"
+        return state is None or state.state in ("home", STATE_UNKNOWN, STATE_UNAVAILABLE)
 
     def _send_unit(self, unit_id: str, title: str, message: str, tag: str, uid: str | None = None) -> None:
         unit = self.house.unit(unit_id)
