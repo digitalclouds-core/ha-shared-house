@@ -20,13 +20,6 @@ from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
 from .const import (
-    CONF_CHANGEOVER,
-    CONF_GROUPS,
-    CONF_MEMBERS,
-    CONF_REMINDERS,
-    CONF_WEEK_ANCHOR,
-    DEFAULT_CHANGEOVER,
-    DEFAULT_GROUPS,
     DOMAIN,
     EVENT_CHORE_COMPLETED,
     EVENT_CHORE_OVERDUE,
@@ -38,8 +31,9 @@ from .const import (
     HISTORY_DAYS,
     STORAGE_VERSION,
 )
-from .reminders import LEVELS, ReminderSettings, parse_reminders, schedule
-from .roster import Chore, Group, House, ItemSpec, Member, Override, Unit, _date, parse_groups, parse_members
+from .model import build_entry
+from .reminders import LEVELS, ReminderSettings, schedule
+from .roster import Chore, Group, House, ItemSpec, Member, Override, Unit
 
 _LOGGER = logging.getLogger(__name__)
 ACTION_PREFIX = "SHARED_HOUSE"
@@ -47,13 +41,7 @@ MOBILE_ACTION_EVENT = "mobile_app_notification_action"
 
 
 def build_house(entry: ConfigEntry) -> tuple[House, ReminderSettings]:
-    opts = {**entry.data, **entry.options}
-    house = House(
-        week_anchor=_date(opts[CONF_WEEK_ANCHOR], "week_anchor"),
-        members=parse_members(opts.get(CONF_MEMBERS, []), opts.get(CONF_CHANGEOVER, DEFAULT_CHANGEOVER)),
-        groups=parse_groups(opts.get(CONF_GROUPS, DEFAULT_GROUPS)),
-    )
-    return house, parse_reminders(opts.get(CONF_REMINDERS), {m.id for m in house.members})
+    return build_entry(entry)
 
 
 @dataclass(frozen=True)

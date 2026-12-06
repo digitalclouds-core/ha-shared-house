@@ -2,16 +2,31 @@
 
 from __future__ import annotations
 
+from types import MappingProxyType
+
 import probatio as vol
-from homeassistant.config_entries import ConfigEntry
+from homeassistant.config_entries import ConfigEntry, ConfigSubentry
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant, ServiceCall, callback
 from homeassistant.exceptions import ConfigEntryError, ServiceValidationError
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.typing import ConfigType
 
-from .const import DOMAIN, SERVICE_COMPLETE_CHORE, SERVICE_REASSIGN, SERVICE_SWAP
+from .const import (
+    CONF_CHANGEOVER,
+    CONF_GROUPS,
+    CONF_MEMBERS,
+    CONF_REMINDERS,
+    CONF_WEEK_ANCHOR,
+    DEFAULT_CHANGEOVER,
+    DEFAULT_GROUPS,
+    DOMAIN,
+    SERVICE_COMPLETE_CHORE,
+    SERVICE_REASSIGN,
+    SERVICE_SWAP,
+)
 from .manager import HouseManager
+from .model import subentries_from_v1
 from .roster import RosterError
 
 PLATFORMS = [Platform.BINARY_SENSOR, Platform.CALENDAR, Platform.SENSOR, Platform.TODO]
@@ -46,6 +61,27 @@ REASSIGN_SCHEMA = vol.Schema(
 
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     _register_services(hass)
+    return True
+
+
+async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+    if entry.version > 2:
+        return False
+    if entry.version == 1:
+        opts = {**entry.data, **entry.options}
+        for sub in subentries_from_v1(
+            opts.get(CONF_MEMBERS, []),
+            opts.get(CONF_GROUPS, DEFAULT_GROUPS),
+            opts.get(CONF_CHANGEOVER, DEFAULT_CHANGEOVER),
+        ):
+            hass.config_entries.async_add_subentry(
+                entry,
+                ConfigSubentry(
+                    data=MappingProxyType(sub["data"]), **{k: sub[k] for k in ("subentry_type", "title", "unique_id")}
+                ),
+            )
+        options = {k: v for k, v in entry.options.items() if k in (CONF_WEEK_ANCHOR, CONF_REMINDERS)}
+        hass.config_entries.async_update_entry(entry, options=options, version=2)
     return True
 
 

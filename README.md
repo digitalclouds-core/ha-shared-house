@@ -11,41 +11,14 @@ Then Settings → Devices & services → Add integration → **Shared House**.
 
 ## Configure
 
-The setup asks for a name and the date the first roster week starts. Weeks begin on that weekday, so use a part-time resident's changeover day.
+Everything is set up with forms on the integration's page (Settings → Devices & services → Shared House):
 
-**Configure → Members** (YAML):
+- **+ Add member:** name, person, who they share chores with (their unit), whether they live there full time or week on/week off, and the phone that gets their reminders.
+- **+ Add chore group:** name, effort (used to balance the rotation), and whether it rotates or always belongs to one unit.
+- **+ Add chore:** which group, how often (daily, weekly, fortnightly, monthly, standing duty, or when a sensor says so), then when it's due. Chores in the **Changeover day** group appear on the last day of a part-time member's week.
+- **Configure:** the roster week's start day and the reminder times.
 
-```yaml
-- name: Alex
-  person: person.alex
-  unit: big_kids          # same unit = one shared chore list, one turn in the rotation
-  unit_name: The Big Kids # optional; defaults to "Alex & Sam"
-- name: Sam
-  person: person.sam
-  unit: big_kids
-  notify: false           # shares the list, but reminders go to Alex
-- name: Riley
-  person: person.riley
-  residency: alternate_weeks
-  home_from: 2026-12-07   # any week start when he's home
-```
-
-`id` defaults to the slugified name, and `unit` to the member's own id. `changeover_chores` overrides the default departure chores, which appear on the last day of an `alternate_weeks` member's home week.
-
-**Configure → Chore groups** comes pre-filled (Kitchen; Bathrooms & Bins; Floors, Linen & Pet):
-
-```yaml
-- name: Kitchen
-  weight: 3
-  chores:
-    - {id: unload, name: Unload the dishwasher, frequency: daily, due: "09:00", done: Empty and ready for the day}
-    - {id: fridge, name: Clear old leftovers}             # weekly, due on the week's last day
-    - {id: run, name: Run it when full, frequency: as_needed}  # a standing duty, not a to-do item
-- name: Bins
-  chores:
-    - {name: Wheelie bins out, weekday: tue}
-    - {name: Second bathroom, frequency: fortnightly, week: 1}  # week 1 = the first roster week, then every second week
-```
+Each item has its own Edit and Delete. Every change is checked against the whole roster before it's saved. Installs from v0.6 and earlier convert their YAML settings into these items automatically.
 
 ## Reminders
 
@@ -58,17 +31,7 @@ Give members a `notify_target` (their `notify.mobile_app_*` service) and the int
 
 Nothing is sent during quiet hours. Due and nudge reminders wait until the member is home (their person entity), and members with `notify: false` never get anything. Notifications have **Done** and **Snooze** buttons. Done credits whoever tapped it.
 
-```yaml
-# Configure → Settings → Reminders (all optional, defaults shown)
-digest: "07:30"
-default_due: "18:00"
-nudge_after: 60
-escalate_after: 180
-quiet_start: "21:00"
-quiet_end: "07:00"
-escalate_to: null      # e.g. alex
-snooze: 60
-```
+Defaults: digest 07:30, default due 18:00, nudge after 60 min, escalate after 180 min, quiet 21:00–07:00, snooze 60 min, no escalation contact.
 
 ## Covers and hand-offs
 
@@ -76,35 +39,13 @@ When someone from another unit ticks your item, it's a **cover**: it's recorded,
 
 ## Owned groups and monthly chores
 
-A group with `owner:` (a unit or member id) never rotates. It stays with that unit whenever they're home, and it doesn't count towards the rotation's balance. Use it for chores that belong to one household unit, like the main ensuite.
-
-```yaml
-- name: Alex & Sam's own
-  owner: big_kids
-  chores:
-    - {name: Ensuite}                                   # weekly
-    - {name: Small bins, frequency: fortnightly}
-    - {name: Windows, frequency: monthly, day: 1}        # the roster week holding the 1st (day 1–28)
-```
+A group whose **Who does it** is set to a unit never rotates. It stays with that unit whenever they're home, and it doesn't count towards the rotation's balance. Use it for chores that belong to one household unit, like the main ensuite. A **monthly** chore shows up in the roster week that holds its day of the month (1–28).
 
 ## Sensor-triggered chores
 
-Give a chore `when:` and it appears only while a sensor says it's needed, on the list of whoever holds its group. It ticks itself off when the sensor clears.
+Choose **When a sensor says so** and the chore appears only while its sensors flag it, on the list of whoever holds its group. It ticks itself off when they clear. Pick one or more sensors and what "needed" means: *is on*, *isn't normal* (list the normal states, e.g. `installed, no_warning`), or *is below/above a value*. Labels such as `Main, Tower` show which device asked.
 
-```yaml
-- name: Empty the litter bin
-  when: binary_sensor.litter_box_wastebin      # active while "on"
-  window: 12                                   # hours to do it (default 12)
-  for: 10                                      # minutes the sensor must hold before it counts (default 10)
-- name: Robot: refill clean water
-  when:
-    - {entity: sensor.robot_main_clean_water_tank_status, not: [installed], label: Main}
-    - {entity: sensor.robot_tower_clean_water_tank_status, not: [installed], label: Tower}
-- name: Top up litter
-  when: {entity: sensor.litter_box_litter_level, below: 30}
-```
-
-Each `when` entry is an `entity` plus one test: `state` (default `on`), `not` (a list of normal states), or `below`/`above`. A sensor that's `unknown` or `unavailable` is ignored, so flaky devices don't create or clear chores. If a sensor trips during quiet hours, the clock starts when they end: a bin flagged at 3am is due by 7pm. A due time that would land in quiet hours moves to the next morning. The reminders are the usual ladder, starting with a "Needed" notification.
+A sensor that's `unknown` or `unavailable` is ignored, and blips shorter than the hold time don't count. **Time to do it** sets the window. If a sensor trips during quiet hours, the clock starts when they end: a bin flagged at 3am with a 12-hour window is due by 7pm. A due time that would land in quiet hours moves to the next morning. The reminders are the usual ladder, starting with a "Needed" notification.
 
 ## Roster calendar
 

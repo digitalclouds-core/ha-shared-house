@@ -15,33 +15,34 @@
     "step": {
       "init": {
         "menu_options": {
-          "members": "Members",
-          "groups": "Chore groups",
-          "settings": "Settings"
-        }
-      },
-      "members": {
-        "title": "Members",
-        "description": "List of members. Each: name, optional id, person (person.*), unit (members with the same unit share one chore list and take turns as one, e.g. a couple), unit_name (optional display name for the unit), notify (false: never send them reminders), notify_target (their notify.* service, e.g. notify.mobile_app_phone), residency (always | alternate_weeks), home_from (YYYY-MM-DD, a week start when they are home), optional changeover_chores.",
-        "data": {
-          "members": "Members"
-        }
-      },
-      "groups": {
-        "title": "Chore groups",
-        "description": "Groups rotate weekly between the units at home. Each: name, optional id, weight (relative effort), optional owner (a unit or member id: the group never rotates), chores. Each chore: name, optional id, frequency (daily | weekly | fortnightly | monthly | as_needed), day (1–28, monthly only), week (1 or 2: which week of the fortnight, counted from the first roster week), due (HH:MM), weekday (mon–sun), done. Sensor-triggered chores: when (an entity, or a list of {entity, state | not | below | above, label}), window (hours to complete, default 12), for (minutes the sensor must hold, default 10).",
-        "data": {
-          "groups": "Chore groups"
-        }
-      },
-      "settings": {
-        "title": "Settings",
-        "data": {
-          "week_anchor": "First roster week starts",
-          "changeover_chores": "Default changeover chores",
+          "schedule": "Roster week",
           "reminders": "Reminders"
+        }
+      },
+      "schedule": {
+        "title": "Roster week",
+        "description": "The roster week starts on this date's weekday. Use a part-time resident's changeover day.",
+        "data": {
+          "week_anchor": "First roster week starts"
+        }
+      },
+      "reminders": {
+        "title": "Reminders",
+        "data": {
+          "digest": "Morning digest",
+          "default_due": "Due time for chores without one",
+          "nudge_after": "Nudge after",
+          "escalate_after": "Escalate after",
+          "escalate_to": "Escalate to",
+          "quiet_start": "Quiet hours start",
+          "quiet_end": "Quiet hours end",
+          "snooze": "Snooze length"
         },
-        "description": "Reminders: digest (HH:MM), default_due (HH:MM for chores with no due time), nudge_after and escalate_after (minutes), quiet_start/quiet_end (HH:MM), escalate_to (member id who gets overdue escalations), snooze (minutes)."
+        "data_description": {
+          "nudge_after": "Minutes after the due reminder.",
+          "escalate_after": "Minutes past due. Never sent about the person's own unit.",
+          "escalate_to": "Who hears about other people's overdue chores."
+        }
       }
     },
     "error": {
@@ -130,6 +131,153 @@
           "name": "House",
           "description": "Only this Shared House."
         }
+      }
+    }
+  },
+  "config_subentries": {
+    "member": {
+      "entry_type": "Member",
+      "initiate_flow": {
+        "user": "Add member",
+        "reconfigure": "Edit member"
+      },
+      "step": {
+        "user": {
+          "title": "Member",
+          "data": {
+            "name": "Name",
+            "person": "Person",
+            "unit": "Shares chores with",
+            "unit_name": "Unit name",
+            "residency": "Lives here",
+            "home_from": "A week start when they're home",
+            "notify_target": "Phone for reminders",
+            "notify": "Send reminders"
+          },
+          "data_description": {
+            "unit": "Members in the same unit share one list and one turn. Pick an existing unit or type a new id (lowercase, no spaces).",
+            "unit_name": "Optional display name for the unit, e.g. The Kidults.",
+            "home_from": "Only for week-on/week-off: any roster week start when they're with you."
+          }
+        }
+      },
+      "error": {
+        "invalid": "{error}"
+      }
+    },
+    "group": {
+      "entry_type": "Chore group",
+      "initiate_flow": {
+        "user": "Add chore group",
+        "reconfigure": "Edit chore group"
+      },
+      "step": {
+        "user": {
+          "title": "Chore group",
+          "data": {
+            "name": "Name",
+            "weight": "Effort",
+            "owner": "Who does it"
+          },
+          "data_description": {
+            "weight": "Relative effort, used to balance the rotation.",
+            "owner": "Rotating groups move between units weekly; an owned group always stays with one unit."
+          }
+        }
+      },
+      "error": {
+        "invalid": "{error}"
+      }
+    },
+    "chore": {
+      "entry_type": "Chore",
+      "initiate_flow": {
+        "user": "Add chore",
+        "reconfigure": "Edit chore"
+      },
+      "step": {
+        "user": {
+          "title": "Chore",
+          "data": {
+            "group": "Group",
+            "name": "Chore",
+            "frequency": "How often",
+            "done": "Done means"
+          },
+          "data_description": {
+            "frequency": "'When a sensor says so' adds the chore only while a sensor flags it."
+          }
+        },
+        "timing": {
+          "title": "When",
+          "data": {
+            "due": "Due time",
+            "weekday": "Due day",
+            "week": "Which week",
+            "day": "Day of the month",
+            "sensors": "Sensors",
+            "condition": "Needed when the sensor",
+            "normal": "Normal states",
+            "value": "Value",
+            "labels": "Labels",
+            "window": "Time to do it",
+            "hold": "Ignore blips shorter than"
+          },
+          "data_description": {
+            "week": "Week 1 is the first roster week, then every second week.",
+            "day": "Shows in the roster week holding this day (1–28).",
+            "normal": "For 'isn't normal': comma-separated states that are fine, e.g. installed, no_warning.",
+            "labels": "Optional, comma-separated, one per sensor (e.g. Main, Tower); shown on the chore.",
+            "window": "Hours to complete it. Overnight alerts start the clock when quiet hours end."
+          }
+        }
+      },
+      "error": {
+        "invalid": "{error}"
+      }
+    }
+  },
+  "selector": {
+    "residency": {
+      "options": {
+        "always": "Full time",
+        "alternate_weeks": "Week on, week off"
+      }
+    },
+    "frequency": {
+      "options": {
+        "daily": "Daily",
+        "weekly": "Weekly",
+        "fortnightly": "Fortnightly",
+        "monthly": "Monthly",
+        "as_needed": "Standing duty (no to-do)",
+        "sensor": "When a sensor says so"
+      }
+    },
+    "condition": {
+      "options": {
+        "on": "is on",
+        "not": "isn't normal",
+        "below": "is below a value",
+        "above": "is above a value"
+      }
+    },
+    "week": {
+      "options": {
+        "1": "Week 1",
+        "2": "Week 2"
+      }
+    },
+    "weekday": {
+      "options": {
+        "__end__": "Last day of the roster week",
+        "mon": "Monday",
+        "tue": "Tuesday",
+        "wed": "Wednesday",
+        "thu": "Thursday",
+        "fri": "Friday",
+        "sat": "Saturday",
+        "sun": "Sunday"
       }
     }
   }
