@@ -10,12 +10,16 @@ from homeassistant.util import dt as dt_util
 from pytest_homeassistant_custom_component.common import MockConfigEntry, async_capture_events, async_fire_time_changed
 
 from custom_components.shared_house.const import (
-    DEFAULT_CHANGEOVER,
-    DEFAULT_GROUPS,
+    DEFAULT_GROUPS as SHIPPED_GROUPS,
+)
+from custom_components.shared_house.const import (
     DOMAIN,
     EVENT_CHORE_COMPLETED,
     EVENT_CHORE_OVERDUE,
 )
+
+from .fixtures import CHANGEOVER as DEFAULT_CHANGEOVER
+from .fixtures import GROUPS as DEFAULT_GROUPS
 
 MEMBERS = [
     {"name": "Jake", "person": "person.jake", "unit": "parents"},
@@ -130,4 +134,4 @@ async def test_config_and_options_flow(hass: HomeAssistant, entry) -> None:
         flow["flow_id"], {"name": "Beach house", "week_anchor": "2026-12-11"}
     )
     assert created["type"] is FlowResultType.CREATE_ENTRY
-    assert created["options"]["groups"] == DEFAULT_GROUPS
+    assert created["options"]["groups"] == SHIPPED_GROUPS

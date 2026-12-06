@@ -29,7 +29,7 @@
       },
       "groups": {
         "title": "Chore groups",
-        "description": "Groups rotate weekly between the units at home. Each: name, optional id, weight (relative effort), chores. Each chore: name, optional id, frequency (daily | weekly | as_needed), due (HH:MM), weekday (mon–sun, weekly only), done.",
+        "description": "Groups rotate weekly between the units at home. Each: name, optional id, weight (relative effort), chores. Each chore: name, optional id, frequency (daily | weekly | fortnightly | as_needed), week (1 or 2: which week of the fortnight, counted from the first roster week), due (HH:MM), weekday (mon–sun), done.",
         "data": {
           "groups": "Chore groups"
         }

@@ -3,8 +3,10 @@ from datetime import date, timedelta
 
 import pytest
 
-from custom_components.shared_house.const import DEFAULT_CHANGEOVER, DEFAULT_GROUPS
 from custom_components.shared_house.roster import House, RosterError, parse_groups, parse_members
+
+from .fixtures import CHANGEOVER as DEFAULT_CHANGEOVER
+from .fixtures import GROUPS as DEFAULT_GROUPS
 
 ANCHOR = date(2026, 12, 7)
 
@@ -186,3 +188,36 @@ def test_unit_cannot_hijack_member_id():
 def test_unit_name():
     members = [{"name": "A", "unit": "kids", "unit_name": "The Big Kids"}, {"name": "B", "unit": "kids"}]
     assert House(ANCHOR, parse_members(members), ()).units[0].name == "The Big Kids"
+
+
+def test_fortnightly_on_alternate_weeks():
+    groups = parse_groups(
+        [
+            {
+                "name": "G",
+                "chores": [
+                    {"name": "A", "frequency": "fortnightly"},
+                    {"name": "B", "frequency": "fortnightly", "week": 2},
+                ],
+            }
+        ]
+    )
+    h = House(ANCHOR, parse_members([{"name": "Jake"}]), groups)
+    names = [[i.chore_id for i in h.items_for("jake", week(n), h.assignments(week(n)))] for n in range(4)]
+    assert names == [["a"], ["b"], ["a"], ["b"]]
+
+
+def test_week_validation():
+    with pytest.raises(RosterError, match="week must be 1 or 2"):
+        parse_groups([{"name": "G", "chores": [{"name": "x", "frequency": "fortnightly", "week": 3}]}])
+    with pytest.raises(RosterError, match="only applies"):
+        parse_groups([{"name": "G", "chores": [{"name": "x", "week": 2}]}])
+
+
+def test_shipped_defaults_parse():
+    from custom_components.shared_house.const import DEFAULT_CHANGEOVER as SHIPPED_CO
+    from custom_components.shared_house.const import DEFAULT_GROUPS as SHIPPED
+    from custom_components.shared_house.roster import parse_chores
+
+    assert [g.id for g in parse_groups(SHIPPED)] == ["kitchen", "pet_bathrooms_bins"]
+    assert len(parse_chores(SHIPPED_CO, "changeover")) == 2

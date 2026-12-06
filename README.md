@@ -44,6 +44,7 @@ The setup asks for a name and the date the first roster week starts. Weeks begin
 - name: Bins
   chores:
     - {name: Wheelie bins out, weekday: tue}
+    - {name: Second bathroom, frequency: fortnightly, week: 1}  # week 1 = the first roster week, then every second week
 ```
 
 ## Entities

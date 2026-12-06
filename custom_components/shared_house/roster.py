@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 from datetime import date, time, timedelta
 from typing import Any
 
-FREQUENCIES = ("daily", "weekly", "as_needed")
+FREQUENCIES = ("daily", "weekly", "fortnightly", "as_needed")
 RESIDENCIES = ("always", "alternate_weeks")
 WEEKDAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
 _ID = re.compile(r"^[a-z0-9_]+$")
@@ -27,6 +27,7 @@ class Chore:
     due_time: time | None = None
     weekday: int | None = None
     done: str = ""
+    week: int = 1
 
 
 @dataclass(frozen=True)
@@ -111,6 +112,10 @@ class House:
     def week_start(self, day: date) -> date:
         return self.week_anchor + timedelta(days=((day - self.week_anchor).days // 7) * 7)
 
+    def fortnight_week(self, week_start: date) -> int:
+        """1 for the anchor week and every second week after it, else 2."""
+        return ((week_start - self.week_anchor).days // 7) % 2 + 1
+
     def present(self, week_start: date) -> tuple[str, ...]:
         return tuple(u.id for u in self.units if u.is_home(week_start))
 
@@ -154,7 +159,9 @@ class House:
             for chore in group.chores:
                 if chore.frequency == "daily":
                     items.append(_spec(f"{ws}:{group.id}:{chore.id}:{today}", chore, today, group.id))
-                elif chore.frequency == "weekly":
+                elif chore.frequency == "weekly" or (
+                    chore.frequency == "fortnightly" and self.fortnight_week(ws) == chore.week
+                ):
                     offset = 6 if chore.weekday is None else (chore.weekday - ws.weekday()) % 7
                     items.append(_spec(f"{ws}:{group.id}:{chore.id}", chore, ws + timedelta(days=offset), group.id))
         last_day = ws + timedelta(days=6)
@@ -241,8 +248,14 @@ def parse_chore(raw: Mapping[str, Any], where: str) -> Chore:
         if str(weekday).lower()[:3] not in WEEKDAYS:
             raise RosterError(f"{where}: weekday must be one of {', '.join(WEEKDAYS)}")
         weekday = WEEKDAYS.index(str(weekday).lower()[:3])
+    week = raw.get("week", 1)
+    if week not in (1, 2):
+        raise RosterError(f"{where}: week must be 1 or 2")
+    if week == 2 and freq != "fortnightly":
+        raise RosterError(f"{where}: week only applies to fortnightly chores")
     return Chore(
         id=_ident(raw.get("id") or _slug(name), where),
+        week=week,
         name=name,
         frequency=freq,
         due_time=_time(raw.get("due"), where),
