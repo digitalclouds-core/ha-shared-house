@@ -66,6 +66,11 @@
       "in_residence": {
         "name": "{member} home this week"
       }
+    },
+    "calendar": {
+      "roster": {
+        "name": "Roster"
+      }
     }
   },
   "services": {

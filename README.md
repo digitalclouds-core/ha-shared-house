@@ -74,12 +74,17 @@ snooze: 60
 
 When someone from another unit ticks your item, it's a **cover**: it's recorded, the owner is told ("Riley did … for you"), and it's counted in the weekly tallies. Ticks within your own unit aren't covers. `reassign_chore` hands an item to another unit beforehand, and that isn't counted as a cover. At each week rollover, everyone with a `notify_target` gets last week's summary: done, missed and covers per unit.
 
+## Roster calendar
+
+`calendar.<house>_roster` shows each roster week: who holds each group, who's home, and when part-time members are home. To change a week, add an all-day event called **"<member> away"** or **"<member> home"** (for example "Riley away"). It applies to every roster week it covers for at least 4 days. The rotation, to-do lists and reminders follow the change. Delete the event to undo it. The generated events can't be edited.
+
 ## Entities
 
 | Entity | What |
 | --- | --- |
 | `todo.<house>_<unit>_chores` | Today's daily and this week's weekly items; state is the count still open |
 | `sensor.<house>_<group>` | Which unit has the group this week (attributes: `unit_id`, `persons`, `chores`) |
+| `calendar.<house>_roster` | Weekly roster and residency; create "<member> away/home" events to override |
 | `sensor.<house>_<unit>_this_week` | Chores done this week (attributes: `missed`, `covered_for_others`, `covered_by_others`, `open`) |
 | `binary_sensor.<house>_<member>_home_this_week` | Residency this week (attributes: `home_next_week`, `unit`, `groups`, `duties`) |
 

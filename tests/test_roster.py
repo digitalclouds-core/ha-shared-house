@@ -221,3 +221,11 @@ def test_shipped_defaults_parse():
 
     assert [g.id for g in parse_groups(SHIPPED)] == ["kitchen", "pet_bathrooms_bins"]
     assert len(parse_chores(SHIPPED_CO, "changeover")) == 2
+
+
+def test_override_needs_most_of_the_week():
+    from custom_components.shared_house.roster import Override
+
+    o = Override("x", "noah", False, date(2026, 12, 11), date(2026, 12, 14))
+    assert not o.covers(week(0))
+    assert Override("x", "noah", False, date(2026, 12, 10), date(2026, 12, 14)).covers(week(0))

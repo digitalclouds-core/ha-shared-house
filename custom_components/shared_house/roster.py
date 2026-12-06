@@ -69,8 +69,20 @@ class Unit:
         named = next((m.unit_name for m in self.members if m.unit_name), None)
         return named or " & ".join(m.name for m in self.members)
 
-    def is_home(self, week_start: date) -> bool:
-        return any(m.is_home(week_start) for m in self.members)
+
+@dataclass(frozen=True)
+class Override:
+    """A member's residency forced on or off for the roster weeks it covers."""
+
+    uid: str
+    member_id: str
+    home: bool
+    start: date
+    end: date  # exclusive
+
+    def covers(self, week_start: date) -> bool:
+        overlap = (min(self.end, week_start + timedelta(days=7)) - max(self.start, week_start)).days
+        return overlap >= 4
 
 
 @dataclass(frozen=True)
@@ -90,6 +102,7 @@ class House:
     week_anchor: date
     members: tuple[Member, ...] = ()
     groups: tuple[Group, ...] = ()
+    overrides: tuple[Override, ...] = ()
     units: tuple[Unit, ...] = field(init=False, compare=False, repr=False)
 
     def __post_init__(self) -> None:
@@ -118,8 +131,17 @@ class House:
         """1 for the anchor week and every second week after it, else 2."""
         return ((week_start - self.week_anchor).days // 7) % 2 + 1
 
+    def member_home(self, member: Member, week_start: date) -> bool:
+        for override in reversed(self.overrides):
+            if override.member_id == member.id and override.covers(week_start):
+                return override.home
+        return member.is_home(week_start)
+
+    def unit_home(self, unit: Unit, week_start: date) -> bool:
+        return any(self.member_home(m, week_start) for m in unit.members)
+
     def present(self, week_start: date) -> tuple[str, ...]:
-        return tuple(u.id for u in self.units if u.is_home(week_start))
+        return tuple(u.id for u in self.units if self.unit_home(u, week_start))
 
     def rotation_offset(self, week_start: date) -> int:
         """Prior weeks since the anchor with the same members at home."""
@@ -171,8 +193,8 @@ class House:
             if (
                 member.changeover_chores
                 and today == last_day
-                and member.is_home(ws)
-                and not member.is_home(ws + timedelta(weeks=1))
+                and self.member_home(member, ws)
+                and not self.member_home(member, ws + timedelta(weeks=1))
             ):
                 prefix = f"{member.name}: " if len(unit.members) > 1 else ""
                 items.extend(

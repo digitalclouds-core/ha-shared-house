@@ -14,7 +14,7 @@ from .const import DOMAIN, SERVICE_COMPLETE_CHORE, SERVICE_REASSIGN, SERVICE_SWA
 from .manager import HouseManager
 from .roster import RosterError
 
-PLATFORMS = [Platform.BINARY_SENSOR, Platform.SENSOR, Platform.TODO]
+PLATFORMS = [Platform.BINARY_SENSOR, Platform.CALENDAR, Platform.SENSOR, Platform.TODO]
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
 type SharedHouseConfigEntry = ConfigEntry[HouseManager]

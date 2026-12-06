@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta
 from typing import Any
 
@@ -35,7 +35,7 @@ from .const import (
     STORAGE_VERSION,
 )
 from .reminders import LEVELS, ReminderSettings, parse_reminders, schedule
-from .roster import House, ItemSpec, Member, Unit, _date, parse_groups, parse_members
+from .roster import House, ItemSpec, Member, Override, Unit, _date, parse_groups, parse_members
 
 _LOGGER = logging.getLogger(__name__)
 ACTION_PREFIX = "SHARED_HOUSE"
@@ -73,6 +73,7 @@ class HouseManager:
             "missed": {},
             "reassigned": {},
             "reminders": {},
+            "overrides": [],
             "last_week": None,
             "digest_day": None,
         }
@@ -86,6 +87,7 @@ class HouseManager:
     async def async_setup(self) -> None:
         if stored := await self._store.async_load():
             self._data.update(stored)
+        self._apply_overrides()
         self._refresh(fire_events=True)
         self.entry.async_on_unload(async_track_time_change(self.hass, self._on_midnight, hour=0, minute=0, second=5))
         self.entry.async_on_unload(async_track_time_interval(self.hass, self._on_tick, timedelta(minutes=1)))
@@ -123,8 +125,7 @@ class HouseManager:
         previous = {s.uid: unit_id for unit_id, specs in self.items.items() for s in specs}
         self.today = dt_util.now().date()
         self.week_start = self.house.week_start(self.today)
-        swaps = [tuple(p) for p in self._data["swaps"].get(self.week_start.isoformat(), [])]
-        self.assignments = self.house.assignments(self.week_start, swaps)
+        self.assignments = self.house.assignments(self.week_start, self.swaps_for(self.week_start))
         items = {u.id: self.house.items_for(u.id, self.today, self.assignments) for u in self.house.units}
         for unit_id, specs in list(items.items()):
             for spec in list(specs):
@@ -181,6 +182,9 @@ class HouseManager:
         return datetime.combine(
             spec.due_date, spec.due_time or self.reminders.default_due, tzinfo=dt_util.get_default_time_zone()
         )
+
+    def swaps_for(self, week_start: date) -> list[tuple[str, str]]:
+        return [tuple(p) for p in self._data["swaps"].get(week_start.isoformat(), [])]
 
     def is_done(self, uid: str) -> bool:
         return uid in self._data["completions"]
@@ -283,6 +287,37 @@ class HouseManager:
             to_unit, "Handed to you", f"{frm.name if frm else unit_id} handed you “{spec.summary}”", tag=uid, uid=uid
         )
         self._notify()
+
+    @callback
+    def async_add_override(self, member_id: str, home: bool, start: date, end: date) -> str:
+        uid = f"override-{member_id}-{start.isoformat()}-{dt_util.now().timestamp():.0f}"
+        self._data["overrides"].append(
+            {"uid": uid, "member": member_id, "home": home, "start": start.isoformat(), "end": end.isoformat()}
+        )
+        self._overrides_changed()
+        return uid
+
+    @callback
+    def async_remove_override(self, uid: str) -> bool:
+        before = len(self._data["overrides"])
+        self._data["overrides"] = [o for o in self._data["overrides"] if o["uid"] != uid]
+        if len(self._data["overrides"]) == before:
+            return False
+        self._overrides_changed()
+        return True
+
+    def _overrides_changed(self) -> None:
+        self._apply_overrides()
+        self._refresh()
+        self._notify()
+
+    def _apply_overrides(self) -> None:
+        overrides = tuple(
+            Override(o["uid"], o["member"], o["home"], date.fromisoformat(o["start"]), date.fromisoformat(o["end"]))
+            for o in self._data["overrides"]
+            if self.house.member(o["member"])
+        )
+        self.house = replace(self.house, overrides=overrides)
 
     @callback
     def async_snooze(self, uid: str) -> None:
@@ -493,6 +528,7 @@ class HouseManager:
         cutoff = (self.today - timedelta(days=HISTORY_DAYS)).isoformat()
         for key in ("completions", "overdue", "swaps", "missed", "reassigned", "reminders"):
             self._data[key] = {k: v for k, v in self._data[key].items() if k[:10] >= cutoff}
+        self._data["overrides"] = [o for o in self._data["overrides"] if o["end"] >= cutoff]
 
     def _save(self) -> None:
         self._store.async_delay_save(lambda: self._data, 2)
