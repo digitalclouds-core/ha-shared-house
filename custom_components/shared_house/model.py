@@ -8,12 +8,15 @@ from typing import Any
 from homeassistant.config_entries import ConfigEntry, ConfigSubentryData
 
 from .const import CONF_REMINDERS, CONF_WEEK_ANCHOR
+from .jobs import Job, JobSettings, parse_job_settings, parse_jobs
 from .reminders import ReminderSettings, parse_reminders
 from .roster import House, RosterError, _date, _slug, parse_groups, parse_members
 
 SUB_MEMBER = "member"
 SUB_GROUP = "group"
 SUB_CHORE = "chore"
+SUB_JOB = "job"
+CONF_JOBS = "jobs"
 CHANGEOVER = "changeover"
 SENSOR = "sensor"
 CONDITIONS = ("on", "not", "below", "above")
@@ -135,10 +138,21 @@ def build_entry(entry: ConfigEntry) -> tuple[House, ReminderSettings]:
     return build(opts[CONF_WEEK_ANCHOR], opts.get(CONF_REMINDERS), entry_pairs(entry))
 
 
+def build_jobs(entry: ConfigEntry, house: House) -> tuple[list[Job], JobSettings]:
+    member_ids, unit_ids = {m.id for m in house.members}, {u.id for u in house.units}
+    raws = [s.data for s in entry.subentries.values() if s.subentry_type == SUB_JOB]
+    return (
+        parse_jobs(raws, member_ids, unit_ids),
+        parse_job_settings(entry.options.get(CONF_JOBS), member_ids, unit_ids),
+    )
+
+
 def subentry_title(kind: str, data: Mapping[str, Any]) -> str:
-    """Prefixed so the integration page's alphabetical list keeps groups and members together."""
+    """Prefixed so the integration page's alphabetical list keeps each kind together."""
     if kind == SUB_MEMBER:
         return f"Member · {data['name']}"
+    if kind == SUB_JOB:
+        return f"Job · {data['name']}"
     return f"Chore group · {'Changeover day' if data.get(CHANGEOVER) else data['name']}"
 
 
@@ -203,7 +217,12 @@ def validate(entry: ConfigEntry, changes: Mapping[str | None, tuple[str, Mapping
         pairs.append(changes[None])
     opts = {**entry.data, **entry.options}
     try:
-        build(opts[CONF_WEEK_ANCHOR], opts.get(CONF_REMINDERS), pairs)
+        house, _ = build(opts[CONF_WEEK_ANCHOR], opts.get(CONF_REMINDERS), pairs)
+        parse_jobs(
+            [data for kind, data in pairs if kind == SUB_JOB],
+            {m.id for m in house.members},
+            {u.id for u in house.units},
+        )
     except RosterError as err:
         return str(err)
     return None

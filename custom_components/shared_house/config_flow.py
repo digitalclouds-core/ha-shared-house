@@ -33,11 +33,14 @@ from homeassistant.helpers.selector import (
 from homeassistant.util import dt as dt_util
 
 from .const import CONF_REMINDERS, CONF_WEEK_ANCHOR, DEFAULT_CHANGEOVER, DEFAULT_GROUPS, DOMAIN
+from .jobs import CATEGORIES, DEFAULT_JOB_SETTINGS, PERIODS, PRICING, PRIORITIES, REPEATS
 from .model import (
     CHANGEOVER,
     CONDITIONS,
+    CONF_JOBS,
     SENSOR,
     SUB_GROUP,
+    SUB_JOB,
     SUB_MEMBER,
     subentries_from_v1,
     subentry_title,
@@ -65,6 +68,18 @@ def _select(
     if key:
         config["translation_key"] = key
     return SelectSelector(config)
+
+
+def _multi(options: list[SelectOptionDict]) -> SelectSelector:
+    return SelectSelector(SelectSelectorConfig(options=options, mode=SelectSelectorMode.LIST, multiple=True))
+
+
+def _who_options(entry: ConfigEntry) -> list[SelectOptionDict]:
+    """Units, plus the individual members of shared units."""
+    members = _subs(entry, SUB_MEMBER)
+    shared = {u for u in (m.get("unit") for m in members) if u and sum(x.get("unit") == u for x in members) > 1}
+    individuals = [SelectOptionDict(value=m["id"], label=m["name"]) for m in members if m.get("unit") in shared]
+    return _unit_options(entry) + individuals
 
 
 def _number(minimum: float, maximum: float, step: float = 1, unit: str | None = None) -> NumberSelector:
@@ -120,12 +135,35 @@ class SharedHouseConfigFlow(ConfigFlow, domain=DOMAIN):
     @classmethod
     @callback
     def async_get_supported_subentry_types(cls, config_entry: ConfigEntry) -> dict[str, type[ConfigSubentryFlow]]:
-        return {SUB_MEMBER: MemberFlow, SUB_GROUP: GroupFlow}
+        return {SUB_MEMBER: MemberFlow, SUB_GROUP: GroupFlow, SUB_JOB: JobFlow}
 
 
 class SharedHouseOptionsFlow(OptionsFlow):
     async def async_step_init(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
-        return self.async_show_menu(step_id="init", menu_options=["schedule", "reminders"])
+        return self.async_show_menu(step_id="init", menu_options=["schedule", "reminders", "jobs"])
+
+    async def async_step_jobs(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        entry = self.config_entry
+        if user_input is not None:
+            jobs = {**user_input, "approver": None if user_input["approver"] == NONE else user_input["approver"]}
+            jobs["claim_days"] = int(jobs["claim_days"])
+            return self.async_create_entry(data={**entry.options, CONF_JOBS: jobs})
+        current = {**DEFAULT_JOB_SETTINGS, **entry.options.get(CONF_JOBS, {})}
+        current["approver"] = current["approver"] or NONE
+        who = [SelectOptionDict(value=NONE, label="Same as escalation")] + [
+            SelectOptionDict(value=m["id"], label=m["name"]) for m in _subs(entry, SUB_MEMBER)
+        ]
+        schema = vol.Schema(
+            {
+                vol.Required("rate"): _number(0, 500, 0.5, "$/h"),
+                vol.Required("auto_approve_below"): _number(0, 1000, 1, "$"),
+                vol.Required("approver"): _select(who),
+                vol.Required("claim_days"): _number(1, 60, unit="days"),
+                vol.Required("chores_first"): BooleanSelector(),
+                vol.Optional("no_credit"): _multi(_unit_options(entry)),
+            }
+        )
+        return self.async_show_form(step_id="jobs", data_schema=self.add_suggested_values_to_schema(schema, current))
 
     async def async_step_schedule(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         if user_input is not None:
@@ -435,3 +473,50 @@ class GroupFlow(_Flow):
             chores[self._index] = chore
         self._data["chores"] = chores
         return await self._save(show)
+
+
+class JobFlow(_Flow):
+    """A paid house job: what it is and what it's worth, then when it comes up."""
+
+    kind = SUB_JOB
+
+    async def async_step_user(self, user_input: dict[str, Any] | None = None) -> SubentryFlowResult:
+        if user_input is not None:
+            self._data = {k: v for k, v in self._data.items() if k not in ("value", "hours", "eligible", "done")}
+            self._data |= user_input
+            self._data.setdefault("id", _slug(user_input["name"]))
+            return await self.async_step_schedule()
+        schema = vol.Schema(
+            {
+                vol.Required("name"): TextSelector(),
+                vol.Optional("done"): TextSelector(),
+                vol.Required("category", default="maintenance"): _select(list(CATEGORIES), "category"),
+                vol.Required("priority", default="normal"): _select(list(PRIORITIES), "priority"),
+                vol.Required("pricing", default="fixed"): _select(list(PRICING), "pricing"),
+                vol.Optional("value"): _number(0, 10000, 0.5, "$"),
+                vol.Optional("hours"): _number(0, 200, 0.25, "h"),
+                vol.Optional("eligible"): _multi(_who_options(self._get_entry())),
+            }
+        )
+        return self._form("user", schema)
+
+    async def async_step_schedule(self, user_input: dict[str, Any] | None = None) -> SubentryFlowResult:
+        if user_input is not None:
+            keep = {k: v for k, v in self._data.items() if k not in ("start", "deadline", "due_within")}
+            self._data = keep | user_input
+            if "interval" in self._data:
+                self._data["interval"] = int(self._data["interval"])
+            if self._data.get("due_within"):
+                self._data["due_within"] = int(self._data["due_within"])
+            return await self._save(self.async_step_user)
+        schema = vol.Schema(
+            {
+                vol.Required("repeat", default="once"): _select(list(REPEATS), "repeat"),
+                vol.Required("interval", default=1): _number(1, 365),
+                vol.Required("period", default="months"): _select(list(PERIODS), "period"),
+                vol.Optional("start"): DateSelector(),
+                vol.Optional("deadline"): DateSelector(),
+                vol.Optional("due_within"): _number(1, 365, unit="days"),
+            }
+        )
+        return self._form("schedule", schema)

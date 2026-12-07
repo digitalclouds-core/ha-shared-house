@@ -1,4 +1,4 @@
-"""Shared House: chore roster for a household with part-time residents."""
+"""Shared House: chore roster and paid house jobs for a household with part-time residents."""
 
 from __future__ import annotations
 
@@ -46,6 +46,24 @@ SWAP_SCHEMA = vol.Schema(
     {
         vol.Required("unit_a"): cv.string,
         vol.Required("unit_b"): cv.string,
+        vol.Optional("config_entry_id"): cv.string,
+    }
+)
+
+JOB_SCHEMA = vol.Schema(
+    {
+        vol.Required("job"): cv.string,
+        vol.Optional("member"): cv.string,
+        vol.Optional("amount"): vol.Coerce(float),
+        vol.Optional("reason"): cv.string,
+        vol.Optional("config_entry_id"): cv.string,
+    }
+)
+CREDIT_SCHEMA = vol.Schema(
+    {
+        vol.Required("member"): cv.string,
+        vol.Required("amount"): vol.Coerce(float),
+        vol.Required("note"): cv.string,
         vol.Optional("config_entry_id"): cv.string,
     }
 )
@@ -182,6 +200,39 @@ def _register_services(hass: HomeAssistant) -> None:
                 return
         raise ServiceValidationError(f"No open '{chore}' chore to hand to '{to}'")
 
+    def _job_manager(call: ServiceCall) -> HouseManager:
+        for manager in _managers(hass, call.data.get("config_entry_id")):
+            if call.data.get("job", "") in manager.jobs.jobs or "job" not in call.data:
+                return manager
+        raise ServiceValidationError(f"No job '{call.data.get('job')}'")
+
+    def _who(manager: HouseManager, call: ServiceCall) -> str | None:
+        return call.data.get("member") or manager.member_for_user(call.context.user_id)
+
+    async def job_action(call: ServiceCall) -> None:
+        manager, job = _job_manager(call), call.data["job"]
+        board, who = manager.jobs, _who(manager, call)
+        match call.service:
+            case "claim_job":
+                board.claim(job, who)
+            case "release_job":
+                board.release(job, [who] if who else list(board.state(job)["claimants"]))
+            case "complete_job":
+                board.submit(job, who or next(iter(board.state(job)["claimants"]), None))
+            case "approve_job":
+                board.approve(job, manager.member_for_user(call.context.user_id), call.data.get("amount"))
+            case "reject_job":
+                board.reject(job, manager.member_for_user(call.context.user_id), call.data.get("reason"))
+
+    async def adjust_credit(call: ServiceCall) -> None:
+        manager = _job_manager(call)
+        manager.jobs.adjust(
+            call.data["member"], call.data["amount"], call.data["note"], manager.member_for_user(call.context.user_id)
+        )
+
+    for name in ("claim_job", "release_job", "complete_job", "approve_job", "reject_job"):
+        hass.services.async_register(DOMAIN, name, job_action, JOB_SCHEMA)
+    hass.services.async_register(DOMAIN, "adjust_credit", adjust_credit, CREDIT_SCHEMA)
     hass.services.async_register(DOMAIN, SERVICE_COMPLETE_CHORE, complete_chore, COMPLETE_SCHEMA)
     hass.services.async_register(DOMAIN, SERVICE_SWAP, swap, SWAP_SCHEMA)
     hass.services.async_register(DOMAIN, SERVICE_REASSIGN, reassign, REASSIGN_SCHEMA)

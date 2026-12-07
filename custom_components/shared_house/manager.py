@@ -31,7 +31,8 @@ from .const import (
     HISTORY_DAYS,
     STORAGE_VERSION,
 )
-from .model import build_entry
+from .job_board import JOB_VERBS, JobBoard
+from .model import build_entry, build_jobs
 from .reminders import LEVELS, ReminderSettings, schedule
 from .roster import Chore, Group, House, ItemSpec, Member, Override, Unit
 
@@ -57,6 +58,7 @@ class HouseManager:
         self.hass = hass
         self.entry = entry
         self.house, self.reminders = build_house(entry)
+        self.jobs = JobBoard(self, *build_jobs(entry, self.house))
         self._store: Store[dict[str, Any]] = Store(hass, STORAGE_VERSION, f"{DOMAIN}.{entry.entry_id}")
         self._data: dict[str, Any] = {
             "completions": {},
@@ -85,6 +87,7 @@ class HouseManager:
         self._apply_overrides()
         self._evaluate_triggers(dt_util.now(), refresh=False)
         self._refresh(fire_events=True)
+        self.jobs.refresh()
         if entities := sorted({t.entity for _, c in self._triggered_chores() for t in c.when}):
             self.entry.async_on_unload(async_track_state_change_event(self.hass, entities, self._on_trigger_state))
         self.entry.async_on_unload(async_track_time_change(self.hass, self._on_midnight, hour=0, minute=0, second=5))
@@ -109,6 +112,8 @@ class HouseManager:
     def _on_midnight(self, _now: datetime) -> None:
         self._check_overdue(end_of_day=True)
         self._refresh(fire_events=True)
+        self.jobs.refresh()
+        self._save()
         self._notify()
 
     @callback
@@ -118,6 +123,7 @@ class HouseManager:
         self._evaluate_triggers(now)
         self._send_digest(now)
         self._process_reminders(now)
+        self.jobs.tick(now)
 
     @callback
     def _refresh(self, fire_events: bool = False) -> None:
@@ -205,6 +211,9 @@ class HouseManager:
 
     def swaps_for(self, week_start: date) -> list[tuple[str, str]]:
         return [tuple(p) for p in self._data["swaps"].get(week_start.isoformat(), [])]
+
+    def has_overdue(self, unit_id: str) -> bool:
+        return any(s.uid in self._data["overdue"] and not self.is_done(s.uid) for s in self.items.get(unit_id, []))
 
     def is_done(self, uid: str) -> bool:
         return uid in self._data["completions"]
@@ -583,12 +592,25 @@ class HouseManager:
             _LOGGER.warning("Shared House: %s has no %s service", member.name, member.notify_target)
         return None
 
+    def action_id(self, verb: str, ref: str) -> str:
+        return f"{ACTION_PREFIX}|{self.entry.entry_id}|{verb}|{ref}"
+
     def _send(
-        self, member: Member, title: str, message: str, tag: str, uid: str | None = None, ack: str | None = None
+        self,
+        member: Member,
+        title: str,
+        message: str,
+        tag: str,
+        uid: str | None = None,
+        ack: str | None = None,
+        actions: list[dict[str, Any]] | None = None,
+        extra: dict[str, Any] | None = None,
     ) -> None:
         if (target := self._service(member)) is None:
             return
-        data: dict[str, Any] = {"tag": tag, "group": DOMAIN}
+        data: dict[str, Any] = {"tag": tag, "group": DOMAIN} | (extra or {})
+        if actions:
+            data["actions"] = actions
         if ack:
             data["actions"] = [{"action": f"{ACTION_PREFIX}|{self.entry.entry_id}|ack|{ack}", "title": "Got it"}]
         if uid:
@@ -621,6 +643,8 @@ class HouseManager:
             self.async_set_done(unit_id, uid, True, event.context)
         elif verb == "ack" and self.house.unit(uid):
             self.async_acknowledge(uid, event.context)
+        elif verb in JOB_VERBS:
+            self.jobs.on_action(verb, uid, dict(event.data), event.context)
 
     # --- helpers -----------------------------------------------------------
 

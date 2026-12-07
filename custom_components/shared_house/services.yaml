@@ -49,3 +49,107 @@ reassign_chore:
       selector:
         config_entry:
           integration: shared_house
+claim_job:
+  fields:
+    job:
+      required: true
+      example: gutters
+      selector:
+        text:
+    member:
+      example: lucas
+      selector:
+        text:
+    config_entry_id:
+      selector:
+        config_entry:
+          integration: shared_house
+release_job:
+  fields:
+    job:
+      required: true
+      example: gutters
+      selector:
+        text:
+    member:
+      example: lucas
+      selector:
+        text:
+    config_entry_id:
+      selector:
+        config_entry:
+          integration: shared_house
+complete_job:
+  fields:
+    job:
+      required: true
+      example: gutters
+      selector:
+        text:
+    member:
+      example: lucas
+      selector:
+        text:
+    config_entry_id:
+      selector:
+        config_entry:
+          integration: shared_house
+approve_job:
+  fields:
+    job:
+      required: true
+      example: gutters
+      selector:
+        text:
+    amount:
+      example: 45
+      selector:
+        number:
+          min: 0
+          max: 10000
+          step: 0.5
+          mode: box
+    config_entry_id:
+      selector:
+        config_entry:
+          integration: shared_house
+reject_job:
+  fields:
+    job:
+      required: true
+      example: gutters
+      selector:
+        text:
+    reason:
+      example: Edges not trimmed
+      selector:
+        text:
+    config_entry_id:
+      selector:
+        config_entry:
+          integration: shared_house
+adjust_credit:
+  fields:
+    member:
+      required: true
+      example: lucas
+      selector:
+        text:
+    amount:
+      required: true
+      example: -20
+      selector:
+        number:
+          min: -10000
+          max: 10000
+          step: 0.5
+          mode: box
+    note:
+      required: true
+      example: Correction
+      selector:
+        text:
+    config_entry_id:
+      selector:
+        config_entry:
+          integration: shared_house

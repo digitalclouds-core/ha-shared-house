@@ -16,7 +16,8 @@
       "init": {
         "menu_options": {
           "schedule": "Roster week",
-          "reminders": "Reminders"
+          "reminders": "Reminders",
+          "jobs": "Jobs and credit"
         }
       },
       "schedule": {
@@ -42,6 +43,24 @@
           "nudge_after": "Minutes after the due reminder.",
           "escalate_after": "Minutes past due. Never sent about the person's own unit.",
           "escalate_to": "Who hears about other people's overdue chores."
+        }
+      },
+      "jobs": {
+        "title": "Jobs and credit",
+        "data": {
+          "rate": "House hourly rate",
+          "auto_approve_below": "Auto-approve jobs under",
+          "approver": "Who signs off jobs",
+          "claim_days": "A claim lasts",
+          "chores_first": "Chores first",
+          "no_credit": "Units that don't earn credit"
+        },
+        "data_description": {
+          "rate": "Prices hourly jobs: hours × this rate.",
+          "auto_approve_below": "Jobs worth less than this are credited without sign-off. 0 means you sign off everything.",
+          "claim_days": "An unfinished claim goes back on the board after this.",
+          "chores_first": "Nobody can take a job while their unit has overdue chores.",
+          "no_credit": "Usually the people paying for the house. Their jobs count as money saved instead."
         }
       }
     },
@@ -116,6 +135,118 @@
         },
         "config_entry_id": {
           "name": "House",
+          "description": "Only this Shared House."
+        }
+      }
+    },
+    "claim_job": {
+      "name": "Claim job",
+      "description": "Takes a job off the board, or joins whoever has it.",
+      "fields": {
+        "job": {
+          "name": "Job",
+          "description": "Job id, e.g. gutters."
+        },
+        "member": {
+          "name": "Member",
+          "description": "Member id. Defaults to whoever runs the action."
+        },
+        "config_entry_id": {
+          "name": "Config entry",
+          "description": "Only this Shared House."
+        }
+      }
+    },
+    "release_job": {
+      "name": "Release job",
+      "description": "Hands a claimed job back to the board.",
+      "fields": {
+        "job": {
+          "name": "Job",
+          "description": "Job id, e.g. gutters."
+        },
+        "member": {
+          "name": "Member",
+          "description": "Member id. Defaults to whoever runs the action."
+        },
+        "config_entry_id": {
+          "name": "Config entry",
+          "description": "Only this Shared House."
+        }
+      }
+    },
+    "complete_job": {
+      "name": "Complete job",
+      "description": "Marks a job done and sends it for sign-off.",
+      "fields": {
+        "job": {
+          "name": "Job",
+          "description": "Job id, e.g. gutters."
+        },
+        "member": {
+          "name": "Member",
+          "description": "Member id. Defaults to whoever runs the action."
+        },
+        "config_entry_id": {
+          "name": "Config entry",
+          "description": "Only this Shared House."
+        }
+      }
+    },
+    "approve_job": {
+      "name": "Approve job",
+      "description": "Signs off a finished job and credits whoever did it.",
+      "fields": {
+        "job": {
+          "name": "Job",
+          "description": "Job id, e.g. gutters."
+        },
+        "amount": {
+          "name": "Amount",
+          "description": "Credit to give instead of the job's value."
+        },
+        "config_entry_id": {
+          "name": "Config entry",
+          "description": "Only this Shared House."
+        }
+      }
+    },
+    "reject_job": {
+      "name": "Send job back",
+      "description": "Doesn't sign off a finished job; it stays with whoever claimed it.",
+      "fields": {
+        "job": {
+          "name": "Job",
+          "description": "Job id, e.g. gutters."
+        },
+        "reason": {
+          "name": "Reason",
+          "description": "What still needs doing."
+        },
+        "config_entry_id": {
+          "name": "Config entry",
+          "description": "Only this Shared House."
+        }
+      }
+    },
+    "adjust_credit": {
+      "name": "Adjust credit",
+      "description": "Adds or takes away credit, with a note, outside any job.",
+      "fields": {
+        "member": {
+          "name": "Member",
+          "description": "Member id."
+        },
+        "amount": {
+          "name": "Amount",
+          "description": "Negative to take credit away."
+        },
+        "note": {
+          "name": "Note",
+          "description": "Why."
+        },
+        "config_entry_id": {
+          "name": "Config entry",
           "description": "Only this Shared House."
         }
       }
@@ -242,6 +373,54 @@
       "error": {
         "invalid": "{error}"
       }
+    },
+    "job": {
+      "entry_type": "Job",
+      "initiate_flow": {
+        "user": "Add job",
+        "reconfigure": "Edit job"
+      },
+      "step": {
+        "user": {
+          "title": "Job",
+          "data": {
+            "name": "Job",
+            "done": "Done means",
+            "pricing": "Priced",
+            "value": "Value",
+            "hours": "Hours",
+            "eligible": "Who can do it",
+            "category": "Type",
+            "priority": "Priority"
+          },
+          "data_description": {
+            "done": "The standard it's signed off against.",
+            "value": "For a fixed price.",
+            "hours": "For hourly: the hours it should take, at the house rate.",
+            "eligible": "Leave empty for anyone.",
+            "priority": "Urgent jobs go to the top and alert straight away."
+          }
+        },
+        "schedule": {
+          "title": "When",
+          "data": {
+            "repeat": "Comes up",
+            "interval": "Every",
+            "period": "Period",
+            "start": "From",
+            "deadline": "Deadline",
+            "due_within": "Due within"
+          },
+          "data_description": {
+            "start": "First time it goes on the board. Empty means now.",
+            "deadline": "One-off jobs only.",
+            "due_within": "Repeating jobs: days after it goes on the board."
+          }
+        }
+      },
+      "error": {
+        "invalid": "{error}"
+      }
     }
   },
   "selector": {
@@ -285,6 +464,43 @@
         "fri": "Friday",
         "sat": "Saturday",
         "sun": "Sunday"
+      }
+    },
+    "pricing": {
+      "options": {
+        "fixed": "Fixed price",
+        "hourly": "Hours × house rate"
+      }
+    },
+    "repeat": {
+      "options": {
+        "once": "Once",
+        "every": "On a schedule (every N)",
+        "after": "N after it was last done"
+      }
+    },
+    "period": {
+      "options": {
+        "days": "Days",
+        "weeks": "Weeks",
+        "months": "Months"
+      }
+    },
+    "priority": {
+      "options": {
+        "urgent": "Urgent",
+        "normal": "Normal",
+        "low": "Low"
+      }
+    },
+    "category": {
+      "options": {
+        "maintenance": "Maintenance",
+        "repair": "Repair",
+        "improvement": "Improvement",
+        "garden": "Garden",
+        "cleaning": "Cleaning",
+        "other": "Other"
       }
     }
   }
