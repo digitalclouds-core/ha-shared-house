@@ -95,7 +95,15 @@ async def house(hass: HomeAssistant, freezer: FrozenDateTimeFactory, hass_admin_
         title="Home",
         version=4,
         data={"week_anchor": "2026-12-07"},
-        options={"jobs": {"rate": 30, "auto_approve_below": 15, "no_credit": ["parents"], "chores_first": True}},
+        options={
+            "jobs": {
+                "rate": 30,
+                "auto_approve_below": 15,
+                "no_credit": ["parents"],
+                "chores_first": True,
+                "announce": "all",
+            }
+        },
         subentries_data=subs,
     )
     entry.add_to_hass(hass)
@@ -331,3 +339,25 @@ async def test_jobs_opening_at_midnight_wait_for_morning(hass, house, freezer):
     assert not titled(phones["noah"], "New job")
     await move(hass, freezer, at(9, 7, 0))
     assert titled(phones["noah"], "New job: $30")
+
+
+async def test_pull_by_default_only_urgent_jobs_alert(hass, house, freezer):
+    entry, _, phones = house
+    hass.config_entries.async_update_entry(
+        entry, options={**entry.options, "jobs": {**entry.options["jobs"], "announce": "urgent"}}
+    )
+    await hass.async_block_till_done()
+    for job_id, priority in (("quiet_one", "normal"), ("loud_one", "urgent")):
+        hass.config_entries.async_add_subentry(
+            entry,
+            ConfigSubentry(
+                data={"id": job_id, "name": job_id.replace("_", " ").title(), "value": 20, "priority": priority},
+                subentry_type="job",
+                title=f"Job · {job_id}",
+                unique_id=job_id,
+            ),
+        )
+        await hass.async_block_till_done()
+    await move(hass, freezer, at(8, 8, 20))
+    assert [c["message"] for c in titled(phones["noah"], "Urgent job")] == ["Loud One"]
+    assert not titled(phones["noah"], "New job")

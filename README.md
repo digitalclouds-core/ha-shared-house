@@ -57,6 +57,7 @@ Paid house jobs, separate from chores: maintenance, repairs, garden work, anythi
 - **Sign-off:** the approver gets Approve / Adjust / Not yet buttons. Adjust takes an amount (`40`) or hours (`2.5h`). The `Job approvals` list works too: tick to approve, delete to send back. Jobs under the auto-approve limit are credited straight away.
 - **Credit** is recorded per person in a ledger (`sensor.<house>_<member>_credit`, with the unit total and recent entries as attributes). Units marked as not earning credit (usually whoever pays for the house) log their jobs as money saved instead (`sensor.<house>_jobs_saved`).
 - **Chores first:** with it on, nobody can take a job while their unit has overdue chores.
+- **Pull, not push:** by default only urgent jobs alert people when they go on the board; the rest wait for someone to look. "Tell people about new jobs" changes that.
 - Settings → Configure → Jobs and credit sets the hourly rate, auto-approve limit, approver, claim length and who doesn't earn credit.
 
 ## Roster calendar

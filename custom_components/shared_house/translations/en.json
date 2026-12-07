@@ -53,14 +53,16 @@
           "approver": "Who signs off jobs",
           "claim_days": "A claim lasts",
           "chores_first": "Chores first",
-          "no_credit": "Units that don't earn credit"
+          "no_credit": "Units that don't earn credit",
+          "announce": "Tell people about new jobs"
         },
         "data_description": {
           "rate": "Prices hourly jobs: hours × this rate.",
           "auto_approve_below": "Jobs worth less than this are credited without sign-off. 0 means you sign off everything.",
           "claim_days": "An unfinished claim goes back on the board after this.",
           "chores_first": "Nobody can take a job while their unit has overdue chores.",
-          "no_credit": "Usually the people paying for the house. Their jobs count as money saved instead."
+          "no_credit": "Usually the people paying for the house. Their jobs count as money saved instead.",
+          "announce": "Jobs are pull by default: people check the board. Urgent jobs can still alert."
         }
       }
     },
@@ -501,6 +503,13 @@
         "garden": "Garden",
         "cleaning": "Cleaning",
         "other": "Other"
+      }
+    },
+    "announce": {
+      "options": {
+        "none": "Never",
+        "urgent": "Urgent jobs only",
+        "all": "Every new job"
       }
     }
   }

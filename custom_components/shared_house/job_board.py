@@ -12,7 +12,7 @@ from homeassistant.exceptions import ServiceValidationError
 from homeassistant.util import dt as dt_util
 
 from .const import DOMAIN
-from .jobs import Job, JobSettings, balances, parse_amount, split
+from .jobs import PRIORITIES, Job, JobSettings, balances, parse_amount, split
 from .roster import Member, RosterError
 
 if TYPE_CHECKING:
@@ -159,9 +159,15 @@ class JobBoard:
         latest = max(dt_util.parse_datetime(t) for t in queued.values())
         if now - latest < ANNOUNCE_SETTLE:
             return False
-        jobs = [self.jobs[j] for j in queued if j in self.jobs and self.state(j)["status"] == "open"]
+        wanted = {"none": (), "urgent": ("urgent",)}.get(self.settings.announce, PRIORITIES)
+        jobs = [
+            self.jobs[j]
+            for j in queued
+            if j in self.jobs and self.state(j)["status"] == "open" and self.jobs[j].priority in wanted
+        ]
         self.manager._data["announce"] = {}
-        self._announce(jobs)
+        if jobs:
+            self._announce(jobs)
         return True
 
     def _deadline_reminders(self) -> bool:

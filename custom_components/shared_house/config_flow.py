@@ -33,7 +33,7 @@ from homeassistant.helpers.selector import (
 from homeassistant.util import dt as dt_util
 
 from .const import CONF_REMINDERS, CONF_WEEK_ANCHOR, DEFAULT_CHANGEOVER, DEFAULT_GROUPS, DOMAIN
-from .jobs import CATEGORIES, DEFAULT_JOB_SETTINGS, PERIODS, PRICING, PRIORITIES, REPEATS
+from .jobs import ANNOUNCE, CATEGORIES, DEFAULT_JOB_SETTINGS, PERIODS, PRICING, PRIORITIES, REPEATS
 from .model import (
     CHANGEOVER,
     CONDITIONS,
@@ -160,6 +160,7 @@ class SharedHouseOptionsFlow(OptionsFlow):
                 vol.Required("approver"): _select(who),
                 vol.Required("claim_days"): _number(1, 60, unit="days"),
                 vol.Required("chores_first"): BooleanSelector(),
+                vol.Required("announce", default="urgent"): _select(list(ANNOUNCE), "announce"),
                 vol.Optional("no_credit"): _multi(_unit_options(entry)),
             }
         )

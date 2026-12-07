@@ -76,6 +76,7 @@ class JobSettings:
     claim_days: int = 3
     chores_first: bool = True
     no_credit: tuple[str, ...] = field(default_factory=tuple)
+    announce: str = "urgent"
 
 
 DEFAULT_JOB_SETTINGS: dict[str, Any] = {
@@ -85,7 +86,9 @@ DEFAULT_JOB_SETTINGS: dict[str, Any] = {
     "claim_days": 3,
     "chores_first": True,
     "no_credit": [],
+    "announce": "urgent",
 }
+ANNOUNCE = ("none", "urgent", "all")
 
 
 def _step(n: int, period: str) -> timedelta:
@@ -163,6 +166,7 @@ def parse_job_settings(raw: Mapping[str, Any] | None, member_ids: set[str], unit
         claim_days=int(_float(raw["claim_days"], "Claim days", 1)),
         chores_first=bool(raw["chores_first"]),
         no_credit=tuple(u for u in raw.get("no_credit") or () if u in unit_ids),
+        announce=raw["announce"] if raw.get("announce") in ANNOUNCE else "urgent",
     )
 
 
