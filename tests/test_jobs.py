@@ -101,6 +101,7 @@ async def house(hass: HomeAssistant, freezer: FrozenDateTimeFactory, hass_admin_
     entry.add_to_hass(hass)
     assert await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
+    await move(hass, freezer, at(8, 8, 6))
     return entry, users, phones
 
 
@@ -220,7 +221,7 @@ async def test_claims_expire_and_repeat_jobs_come_back(hass, house, freezer):
     await tick_todo(hass, "todo.home_job_board", "mow", users["noah"])
     for day in (9, 10, 11):
         await move(hass, freezer, at(day, 0, 0).replace(second=5))
-    await move(hass, freezer, at(11, 8, 5))
+    await move(hass, freezer, at(11, 8, 10))
     assert titled(phones["noah"], "Job released")
     assert not await items(hass, "todo.home_noah_jobs")
 
@@ -263,6 +264,8 @@ async def test_urgent_jobs_lead_the_board_and_alert(hass, house, freezer):
         ),
     )
     await hass.async_block_till_done()
+    assert not titled(phones["noah"], "Urgent job")
+    await move(hass, freezer, at(8, 8, 12))
     board = await items(hass, "todo.home_job_board")
     assert board[0]["summary"] == "🔴 Fix the dripping tap · $40" and "Repair" in board[0]["description"]
     (alert,) = titled(phones["noah"], "Urgent job: $40")
@@ -308,3 +311,23 @@ async def test_job_and_settings_forms(hass, house):
     await hass.async_block_till_done()
     deck = next(i for i in await items(hass, "todo.home_job_board") if i["uid"] == "paint_the_deck")
     assert deck["summary"] == "Paint the deck · $210"
+
+
+async def test_jobs_opening_at_midnight_wait_for_morning(hass, house, freezer):
+    entry, users, phones = house
+    hass.config_entries.async_add_subentry(
+        entry,
+        ConfigSubentry(
+            data={"id": "hedge", "name": "Trim the hedge", "value": 30, "start": "2026-12-09"},
+            subentry_type="job",
+            title="Job · Trim the hedge",
+            unique_id="hedge",
+        ),
+    )
+    await hass.async_block_till_done()
+    await move(hass, freezer, at(9, 0, 0).replace(second=5))
+    await move(hass, freezer, at(9, 0, 10))
+    assert "hedge" in [i["uid"] for i in await items(hass, "todo.home_job_board")]
+    assert not titled(phones["noah"], "New job")
+    await move(hass, freezer, at(9, 7, 0))
+    assert titled(phones["noah"], "New job: $30")

@@ -146,7 +146,9 @@ def _prune_devices(hass: HomeAssistant, entry: ConfigEntry) -> None:
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: SharedHouseConfigEntry) -> bool:
-    return await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+    if unloaded := await hass.config_entries.async_unload_platforms(entry, PLATFORMS):
+        await entry.runtime_data.async_flush()
+    return unloaded
 
 
 async def _reload(hass: HomeAssistant, entry: SharedHouseConfigEntry) -> None:

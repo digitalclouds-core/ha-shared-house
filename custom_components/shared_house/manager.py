@@ -685,3 +685,6 @@ class HouseManager:
 
     def _save(self) -> None:
         self._store.async_delay_save(lambda: self._data, 2)
+
+    async def async_flush(self) -> None:
+        await self._store.async_save(self._data)

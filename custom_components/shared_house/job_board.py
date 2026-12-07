@@ -21,6 +21,7 @@ if TYPE_CHECKING:
 EVENT_JOB = f"{DOMAIN}_job"
 EVENT_CREDIT = f"{DOMAIN}_credit"
 JOB_VERBS = ("claim", "approve", "adjust", "reject")
+ANNOUNCE_SETTLE = timedelta(minutes=5)
 
 
 def money(value: float) -> str:
@@ -129,10 +130,12 @@ class JobBoard:
             opened.append(job)
             self._fire("opened", job)
         if opened and notify:
-            self._announce(opened)
+            queued = self.manager._data.setdefault("announce", {})
+            stamp = dt_util.now().isoformat()
+            queued.update(dict.fromkeys((j.id for j in opened), stamp))
 
     def tick(self, now: datetime) -> None:
-        changed = False
+        changed = self._flush_announcements(now)
         expiry = timedelta(days=self.settings.claim_days)
         for item in self.items("claimed"):
             claimed = dt_util.parse_datetime(item.state.get("claimed_at") or "")
@@ -147,6 +150,19 @@ class JobBoard:
             changed |= self._deadline_reminders()
         if changed:
             self._changed()
+
+    def _flush_announcements(self, now: datetime) -> bool:
+        """New jobs go out together once things settle, never in quiet hours."""
+        queued: dict[str, str] = self.manager._data.get("announce") or {}
+        if not queued or self.manager.reminders.is_quiet(now):
+            return False
+        latest = max(dt_util.parse_datetime(t) for t in queued.values())
+        if now - latest < ANNOUNCE_SETTLE:
+            return False
+        jobs = [self.jobs[j] for j in queued if j in self.jobs and self.state(j)["status"] == "open"]
+        self.manager._data["announce"] = {}
+        self._announce(jobs)
+        return True
 
     def _deadline_reminders(self) -> bool:
         today = self.manager.today
