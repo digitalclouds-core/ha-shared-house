@@ -56,7 +56,11 @@ class UnitWeek(SharedHouseEntity, SensorEntity):
     def _update_attrs(self) -> None:
         tally = self.manager.tallies(self.manager.week_start)[self.house_unit.id]
         self._attr_native_value = tally["done"]
-        self._attr_extra_state_attributes = tally | {
-            "open": sum(not self.manager.is_done(s.uid) for s in self.manager.items.get(self.house_unit.id, [])),
-            "week_start": self.manager.week_start.isoformat(),
-        }
+        self._attr_extra_state_attributes = (
+            tally
+            | {
+                "open": sum(not self.manager.is_done(s.uid) for s in self.manager.items.get(self.house_unit.id, [])),
+                "week_start": self.manager.week_start.isoformat(),
+            }
+            | self.manager.briefing(self.house_unit.id)
+        )

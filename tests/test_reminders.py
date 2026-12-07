@@ -180,3 +180,23 @@ async def test_unknown_presence_does_not_block(hass, setup, freezer) -> None:
     hass.states.async_set("person.noah", "unknown")
     await tick(hass, freezer, at(8, 18, 5))
     assert titled(noah, "Chore due")
+
+
+async def test_week_briefing_lists_duties_and_records_got_it(hass, setup, freezer, hass_admin_user) -> None:
+    entry, jake, _ = setup
+    await tick(hass, freezer, at(14, 0, 1))
+    await tick(hass, freezer, at(14, 7, 31))
+    (brief,) = [c.data for c in jake if c.data["title"].startswith("This week: ")]
+    assert "Keep on top of (no tick)" in brief["message"]
+    assert [a["title"] for a in brief["data"]["actions"]] == ["Got it"]
+    week = hass.states.get("sensor.home_jake_tanya_this_week")
+    assert week.attributes["duties"] and week.attributes["acknowledged"] is None
+    hass.bus.async_fire(
+        "mobile_app_notification_action",
+        {"action": brief["data"]["actions"][0]["action"]},
+        context=Context(user_id=hass_admin_user.id),
+    )
+    await hass.async_block_till_done()
+    assert hass.states.get("sensor.home_jake_tanya_this_week").attributes["acknowledged"]["by"] == "Jake"
+    await tick(hass, freezer, at(15, 7, 31))
+    assert len([c for c in jake if c.data["title"].startswith("This week: ")]) == 1

@@ -256,13 +256,15 @@ class House:
         return sorted(items, key=lambda i: (i.due_date, i.due_time or time.max))
 
     def duties_for(self, unit_id: str, assignments: Mapping[str, str]) -> list[str]:
-        return [
-            c.name
-            for g in self.groups
-            if assignments.get(g.id) == unit_id
-            for c in g.chores
-            if c.frequency == "as_needed" and not c.triggered
-        ]
+        """Standing duties: no tick, just keep on top of them."""
+        return [c.name for c in self._held(unit_id, assignments) if c.frequency == "as_needed" and not c.triggered]
+
+    def alerts_for(self, unit_id: str, assignments: Mapping[str, str]) -> list[str]:
+        """Chores that appear on the list when a sensor says they're needed."""
+        return [c.name for c in self._held(unit_id, assignments) if c.triggered]
+
+    def _held(self, unit_id: str, assignments: Mapping[str, str]) -> list[Chore]:
+        return [c for g in self.groups if assignments.get(g.id) == unit_id for c in g.chores]
 
 
 def _spec(uid: str, chore: Chore, due: date, group_id: str, prefix: str = "") -> ItemSpec:

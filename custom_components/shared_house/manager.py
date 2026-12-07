@@ -69,6 +69,7 @@ class HouseManager:
             "triggers": {},
             "last_week": None,
             "digest_day": None,
+            "briefed": {},
         }
         self._listeners: list[Callable[[], None]] = []
         self._warned: set[str] = set()
@@ -488,11 +489,10 @@ class HouseManager:
         self._data["digest_day"] = self.today.isoformat()
         kickoff = self.today == self.week_start
         for unit in self.house.units:
+            if kickoff:
+                self._send_briefing(unit.id)
             today = [s for s in self.items.get(unit.id, []) if s.due_date == self.today and not self.is_done(s.uid)]
             lines = [f"• {s.summary}" + (f" (by {s.due_time:%H:%M})" if s.due_time else "") for s in today]
-            groups = self.groups_of(unit.id)
-            if kickoff and groups:
-                lines.insert(0, f"New week: you've got {', '.join(groups)}.")
             if lines:
                 self._send_unit(unit.id, "Today's chores", "\n".join(lines), tag="digest")
                 self.hass.bus.async_fire(
@@ -505,6 +505,39 @@ class HouseManager:
                     },
                 )
         self._save()
+
+    def briefing(self, unit_id: str) -> dict[str, Any]:
+        return {
+            "groups": self.groups_of(unit_id),
+            "duties": self.house.duties_for(unit_id, self.assignments),
+            "alerts": self.house.alerts_for(unit_id, self.assignments),
+            "acknowledged": self._data["briefed"].get(f"{self.week_start.isoformat()}|{unit_id}"),
+        }
+
+    def _send_briefing(self, unit_id: str) -> None:
+        brief = self.briefing(unit_id)
+        if not brief["groups"]:
+            return
+        count = len(self.items.get(unit_id, []))
+        lines = [f"On your list (tick when done): {count} chore{'s' * (count != 1)} this week."]
+        if brief["duties"]:
+            lines.append("Keep on top of (no tick): " + "; ".join(brief["duties"]) + ".")
+        if brief["alerts"]:
+            lines.append("You'll get an alert for: " + "; ".join(brief["alerts"]) + ".")
+        lines.append("Tap Got it so the house knows you've seen this.")
+        self._send_unit(
+            unit_id, f"This week: {', '.join(brief['groups'])}", "\n".join(lines), tag="briefing", ack=unit_id
+        )
+
+    @callback
+    def async_acknowledge(self, unit_id: str, context: Context | None) -> None:
+        member = self.house.member(self.member_for_user(context.user_id if context else None) or "")
+        self._data["briefed"][f"{self.week_start.isoformat()}|{unit_id}"] = {
+            "by": member.name if member else None,
+            "at": dt_util.now().isoformat(timespec="minutes"),
+        }
+        self._save()
+        self._notify()
 
     def _week_summary(self, week_start: date) -> None:
         tallies = self.tallies(week_start)
@@ -531,11 +564,13 @@ class HouseManager:
         state = self.hass.states.get(member.person) if member.person else None
         return state is None or state.state in ("home", STATE_UNKNOWN, STATE_UNAVAILABLE)
 
-    def _send_unit(self, unit_id: str, title: str, message: str, tag: str, uid: str | None = None) -> None:
+    def _send_unit(
+        self, unit_id: str, title: str, message: str, tag: str, uid: str | None = None, ack: str | None = None
+    ) -> None:
         unit = self.house.unit(unit_id)
         for member in unit.members if unit else ():
             if member.notify and member.notify_target:
-                self._send(member, title, message, tag=tag, uid=uid)
+                self._send(member, title, message, tag=tag, uid=uid, ack=ack)
 
     def _service(self, member: Member) -> tuple[str, str] | None:
         if not member.notify_target:
@@ -548,10 +583,14 @@ class HouseManager:
             _LOGGER.warning("Shared House: %s has no %s service", member.name, member.notify_target)
         return None
 
-    def _send(self, member: Member, title: str, message: str, tag: str, uid: str | None = None) -> None:
+    def _send(
+        self, member: Member, title: str, message: str, tag: str, uid: str | None = None, ack: str | None = None
+    ) -> None:
         if (target := self._service(member)) is None:
             return
         data: dict[str, Any] = {"tag": tag, "group": DOMAIN}
+        if ack:
+            data["actions"] = [{"action": f"{ACTION_PREFIX}|{self.entry.entry_id}|ack|{ack}", "title": "Got it"}]
         if uid:
             base = f"{ACTION_PREFIX}|{self.entry.entry_id}"
             snooze = int(self.reminders.snooze.total_seconds() // 60)
@@ -580,6 +619,8 @@ class HouseManager:
             self.async_snooze(uid)
         elif verb == "done" and (unit_id := self.unit_holding(uid)):
             self.async_set_done(unit_id, uid, True, event.context)
+        elif verb == "ack" and self.house.unit(uid):
+            self.async_acknowledge(uid, event.context)
 
     # --- helpers -----------------------------------------------------------
 
@@ -614,7 +655,7 @@ class HouseManager:
 
     def _prune(self) -> None:
         cutoff = (self.today - timedelta(days=HISTORY_DAYS)).isoformat()
-        for key in ("completions", "overdue", "swaps", "missed", "reassigned", "reminders"):
+        for key in ("completions", "overdue", "swaps", "missed", "reassigned", "reminders", "briefed"):
             self._data[key] = {k: v for k, v in self._data[key].items() if k[:10] >= cutoff}
         self._data["overrides"] = [o for o in self._data["overrides"] if o["end"] >= cutoff]
 
