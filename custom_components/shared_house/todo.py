@@ -111,7 +111,7 @@ class _Jobs(SharedHouseEntity, TodoListEntity):
 
 
 class JobBoardList(_Jobs):
-    """Jobs up for grabs. Tick one to claim it (or join whoever has it)."""
+    """Jobs up for grabs. Tick to claim (or join); tick your own claim again to let it go."""
 
     _attr_supported_features = TodoListEntityFeature.UPDATE_TODO_ITEM
 
@@ -123,7 +123,11 @@ class JobBoardList(_Jobs):
         items = []
         for i in self.board.items("open", "claimed"):
             who = self.board.eligible_names(i.job)
-            taken = f"{self.board.names(i.state['claimants'])} on it, tick to join" if i.state["claimants"] else None
+            taken = (
+                f"{self.board.names(i.state['claimants'])} on it. Tick to join, or tick again to let it go"
+                if i.state["claimants"]
+                else None
+            )
             items.append(
                 self._item(
                     i,
@@ -139,8 +143,12 @@ class JobBoardList(_Jobs):
 
     async def async_update_todo_item(self, item: TodoItem) -> None:
         if item.uid and item.status == TodoItemStatus.COMPLETED:
+            me = self._me()
             try:
-                self.board.claim(item.uid, self._me())
+                if me and me in self.board.state(item.uid)["claimants"]:
+                    self.board.release(item.uid, [me])
+                else:
+                    self.board.claim(item.uid, me)
             finally:
                 self.async_write_ha_state()
 

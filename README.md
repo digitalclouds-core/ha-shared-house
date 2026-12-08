@@ -52,7 +52,7 @@ A sensor that's `unknown` or `unavailable` is ignored, and blips shorter than th
 Paid house jobs, separate from chores: maintenance, repairs, garden work, anything you'd otherwise pay someone for.
 
 - **Add a job:** Settings → Devices & services → Shared House → Add job. Give it a type, a priority (urgent jobs go to the top of the board and alert straight away), a fixed price or hours at the house rate, who can do it (empty = anyone), and when it comes up: once (optional deadline), on a schedule (every N days/weeks/months), or N after it was last done.
-- **Job board** (`todo.<house>_job_board`): tick a job to claim it, or tick one someone else has to join them; credit is then split evenly.
+- **Job board** (`todo.<house>_job_board`): tick a job to claim it, or tick one someone else has to join them (credit is split evenly); tick your own claim again to let it go.
 - **Your jobs** (`todo.<house>_<unit>_jobs`): tick when done to send it for sign-off; delete it to hand it back. Claims lapse after a few days.
 - **Sign-off:** the approver gets Approve / Adjust / Not yet buttons. Adjust takes an amount (`40`) or hours (`2.5h`). The `Job approvals` list works too: tick to approve, delete to send back. Jobs under the auto-approve limit are credited straight away.
 - **Credit** is recorded per person in a ledger (`sensor.<house>_<member>_credit`, with the unit total and recent entries as attributes). Units marked as not earning credit (usually whoever pays for the house) log their jobs as money saved instead (`sensor.<house>_jobs_saved`).

@@ -361,3 +361,16 @@ async def test_pull_by_default_only_urgent_jobs_alert(hass, house, freezer):
     await move(hass, freezer, at(8, 8, 20))
     assert [c["message"] for c in titled(phones["noah"], "Urgent job")] == ["Loud One"]
     assert not titled(phones["noah"], "New job")
+
+
+async def test_ticking_your_own_claim_again_lets_it_go(hass, house):
+    _, users, _ = house
+    await tick_todo(hass, "todo.home_job_board", "mow", users["noah"])
+    await tick_todo(hass, "todo.home_job_board", "mow", users["lucas"])
+    await tick_todo(hass, "todo.home_job_board", "mow", users["noah"])
+    mow = next(i for i in await items(hass, "todo.home_job_board") if i["uid"] == "mow")
+    assert mow["description"].startswith("Lucas on it")
+    assert not await items(hass, "todo.home_noah_jobs")
+    await tick_todo(hass, "todo.home_job_board", "mow", users["lucas"])
+    mow = next(i for i in await items(hass, "todo.home_job_board") if i["uid"] == "mow")
+    assert "on it" not in mow.get("description", "")
