@@ -12,7 +12,7 @@ from homeassistant.exceptions import ServiceValidationError
 from homeassistant.util import dt as dt_util
 
 from .const import DOMAIN
-from .jobs import PRIORITIES, Job, JobSettings, balances, parse_amount, split
+from .jobs import PRIORITIES, Job, JobSettings, balances, parse_amount, parse_hours, split
 from .roster import Member, RosterError
 
 if TYPE_CHECKING:
@@ -20,12 +20,25 @@ if TYPE_CHECKING:
 
 EVENT_JOB = f"{DOMAIN}_job"
 EVENT_CREDIT = f"{DOMAIN}_credit"
-JOB_VERBS = ("claim", "approve", "adjust", "reject")
+JOB_VERBS = ("claim", "approve", "adjust", "reject", "hours")
+LOG_WAIT = timedelta(hours=3)
+OVER_ESTIMATE = 1.5
 ANNOUNCE_SETTLE = timedelta(minutes=5)
 
 
 def money(value: float) -> str:
     return f"${value:,.0f}" if value == int(value) else f"${value:,.2f}"
+
+
+def _rescale(shares: dict[str, float], total: float) -> dict[str, float]:
+    """Spread an adjusted total in proportion to the original shares."""
+    base = sum(shares.values())
+    if not base:
+        return dict(zip(shares, split(total, len(shares)), strict=True))
+    out = {m: round(total * v / base, 2) for m, v in shares.items()}
+    first = next(iter(out))
+    out[first] = round(out[first] + total - sum(out.values()), 2)
+    return out
 
 
 @dataclass(frozen=True)
@@ -66,7 +79,7 @@ class JobBoard:
         return sorted(found, key=lambda i: (i.job.rank, i.state.get("due") or "9999", i.job.name))
 
     def unit_items(self, unit_id: str) -> list[BoardItem]:
-        return [i for i in self.items("claimed", "pending") if unit_id in self._units(i.state["claimants"])]
+        return [i for i in self.items("claimed", "logging", "pending") if unit_id in self._units(i.state["claimants"])]
 
     @property
     def approver(self) -> Member | None:
@@ -136,6 +149,12 @@ class JobBoard:
 
     def tick(self, now: datetime) -> None:
         changed = self._flush_announcements(now)
+        if not self.manager.reminders.is_quiet(now):
+            for item in self.items("logging"):
+                since = dt_util.parse_datetime(item.state.get("logging_since") or "")
+                if since is None or now - since >= LOG_WAIT:
+                    self.manager._clear(f"hours_{item.job.id}")
+                    self._request_approval(item.job)
         expiry = timedelta(days=self.settings.claim_days)
         for item in self.items("claimed"):
             claimed = dt_util.parse_datetime(item.state.get("claimed_at") or "")
@@ -218,27 +237,111 @@ class JobBoard:
         self._fire("released", job, members=member_ids, reason="released")
         self._changed()
 
-    def submit(self, job_id: str, member_id: str | None) -> None:
+    def submit(self, job_id: str, member_id: str | None, hours: float | None = None) -> None:
         job, st, member = self._job(job_id), self.state(job_id), self._member(member_id)
-        if st["status"] == "pending":
+        if st["status"] in ("logging", "pending"):
+            if hours is not None and st["status"] == "logging":
+                self.log_hours(job_id, member.id, hours)
             return
         if st["status"] not in ("open", "claimed"):
             raise ServiceValidationError(f"“{job.name}” isn't on the board right now")
         if member.id not in st["claimants"]:
             self._check_can_take(job, member)
             st["claimants"] = [*st["claimants"], member.id]
-        doers, price = st["claimants"], self.price(job)
-        st.update(status="pending", submitted_at=dt_util.now().isoformat(), submitted_by=member.id)
-        self._fire("submitted", job, members=doers, amount=price)
-        if not any(self.earns(m) for m in doers) or price < self.settings.auto_approve_below:
-            self.approve(job_id, None, auto=True)
+        st.update(submitted_at=dt_util.now().isoformat(), submitted_by=member.id, hours={})
+        self._fire("submitted", job, members=st["claimants"])
+        if job.pricing != "hourly":
+            self._request_approval(job)
             return
+        st.update(status="logging", logging_since=dt_util.now().isoformat())
+        if hours is not None:
+            st["hours"][member.id] = hours
+        for m in st["claimants"]:
+            if m not in st["hours"]:
+                self._ask_hours(job, m)
+        if self._all_logged(job):
+            self._request_approval(job)
+        else:
+            self._changed()
+
+    def log_hours(self, job_id: str, member_id: str | None, hours: float) -> None:
+        job, st, member = self._job(job_id), self.state(job_id), self._member(member_id)
+        if st["status"] != "logging":
+            raise ServiceValidationError(f"“{job.name}” isn't waiting for hours")
+        if member.id not in st["claimants"]:
+            raise ServiceValidationError(f"{member.name} isn't on “{job.name}”")
+        if not 0 < hours <= 100:
+            raise ServiceValidationError("Hours must be between 0 and 100")
+        st["hours"][member.id] = round(hours, 2)
+        self.manager._clear(f"hours_{job.id}")
+        if self._all_logged(job):
+            self._request_approval(job)
+        else:
+            self._changed()
+
+    def shares(self, job: Job) -> dict[str, float]:
+        """Each doer's credit: logged hours at the house rate, or an even split of the fixed price."""
+        st = self.state(job.id)
+        doers = st["claimants"]
+        if job.pricing != "hourly":
+            return dict(zip(doers, split(self.price(job), len(doers)), strict=True))
+        default = job.hours / len(doers)
+        logged = st.get("hours") or {}
+        return {m: round(logged.get(m, default) * self.settings.rate, 2) for m in doers}
+
+    def logged_hours(self, job: Job) -> float:
+        st = self.state(job.id)
+        default = job.hours / max(len(st["claimants"]), 1)
+        return round(sum((st.get("hours") or {}).get(m, default) for m in st["claimants"]), 2)
+
+    def _all_logged(self, job: Job) -> bool:
+        st = self.state(job.id)
+        return all(m in st["hours"] or not self._can_ask(m) for m in st["claimants"])
+
+    def _can_ask(self, member_id: str) -> bool:
+        member = self.manager.house.member(member_id)
+        return bool(member and member.notify and member.notify_target)
+
+    def _ask_hours(self, job: Job, member_id: str) -> None:
+        self._tell(
+            member_id,
+            "How long did it take?",
+            f"“{job.name}” (estimate {job.hours:g}h). Your hours earn {money(self.settings.rate)}/h.",
+            tag=f"hours_{job.id}",
+            actions=[
+                {
+                    "action": self.manager.action_id("hours", job.id),
+                    "title": "Log hours",
+                    "behavior": "textInput",
+                    "textInputButtonTitle": "Log",
+                    "textInputPlaceholder": "Hours, e.g. 2.5",
+                }
+            ],
+        )
+
+    def _request_approval(self, job: Job) -> None:
+        st = self.state(job.id)
+        doers, shares = st["claimants"], self.shares(job)
+        total = round(sum(shares.values()), 2)
+        st.update(status="pending", logging_since=None)
+        if not any(self.earns(m) for m in doers) or total < self.settings.auto_approve_below:
+            self.approve(job.id, None, auto=True)
+            return
+        lines = [f"{self.names(doers)} finished “{job.name}”: {money(total)}."]
+        if job.pricing == "hourly":
+            logged = self.logged_hours(job)
+            lines.append(f"{logged:g}h logged (estimate {job.hours:g}h)")
+            if logged > job.hours * OVER_ESTIMATE:
+                lines[-1] = "⚠️ " + lines[-1]
+            if len(doers) > 1:
+                lines.append(", ".join(f"{self.names([m])} {money(v)}" for m, v in shares.items()))
+        if job.done:
+            lines.append(f"Done means: {job.done}")
         if approver := self.approver:
             self._tell(
                 approver.id,
                 f"Approve: {job.name}",
-                f"{self.names(doers)} finished “{job.name}” for {money(price)}."
-                + (f"\nDone means: {job.done}" if job.done else ""),
+                "\n".join(lines),
                 tag=f"job_{job.id}",
                 actions=[
                     {"action": self.manager.action_id("approve", job.id), "title": "Approve"},
@@ -259,10 +362,12 @@ class JobBoard:
         if st["status"] != "pending":
             raise ServiceValidationError(f"“{job.name}” isn't waiting for approval")
         self._check_approver(by, auto)
-        doers = st["claimants"]
-        total = self.price(job) if amount is None else round(amount, 2)
+        doers, shares = st["claimants"], self.shares(job)
+        if amount is not None:
+            shares = _rescale(shares, round(amount, 2))
+        logged = st.get("hours") or {}
         now = dt_util.now().isoformat(timespec="seconds")
-        for member_id, share in zip(doers, split(total, len(doers)), strict=True):
+        for member_id, share in shares.items():
             kind = "job" if self.earns(member_id) else "saved"
             self.ledger.append(
                 {
@@ -274,15 +379,16 @@ class JobBoard:
                     "job": job.id,
                     "job_name": job.name,
                     "category": job.category,
+                    "hours": logged.get(member_id) if job.pricing == "hourly" else None,
                     "note": "auto" if auto else None,
                     "by": by,
                 }
             )
             if kind == "job" and not auto:
                 self._tell(member_id, "Job approved", f"“{job.name}”: {money(share)} credit.")
-        st.update(status=None, claimants=[], claimed_at=None, last_done=self.manager.today.isoformat())
+        st.update(status=None, claimants=[], claimed_at=None, hours={}, last_done=self.manager.today.isoformat())
         self.manager._clear(f"job_{job.id}")
-        self._fire("approved", job, members=doers, amount=total, auto=auto)
+        self._fire("approved", job, members=doers, amount=round(sum(shares.values()), 2), auto=auto)
         self._changed()
 
     def reject(self, job_id: str, by: str | None, reason: str | None = None) -> None:
@@ -290,7 +396,7 @@ class JobBoard:
         if st["status"] != "pending":
             raise ServiceValidationError(f"“{job.name}” isn't waiting for approval")
         self._check_approver(by)
-        st.update(status="claimed", claimed_at=dt_util.now().isoformat())
+        st.update(status="claimed", claimed_at=dt_util.now().isoformat(), hours={})
         for m in st["claimants"]:
             self._tell(m, "Job not signed off yet", f"“{job.name}”" + (f": {reason}" if reason else ". Have a word."))
         self.manager._clear(f"job_{job.id}")
@@ -327,9 +433,13 @@ class JobBoard:
                 self.reject(job_id, member)
             elif verb == "adjust":
                 self.approve(job_id, member, parse_amount(str(data.get("reply_text") or ""), self.settings.rate))
+            elif verb == "hours":
+                self.log_hours(job_id, member, parse_hours(str(data.get("reply_text") or "")))
         except (ServiceValidationError, RosterError) as err:
             if member:
                 self._tell(member, "Couldn't do that", str(err))
+                if verb == "hours" and self.state(job_id)["status"] == "logging":
+                    self._ask_hours(self.jobs[job_id], member)
 
     # --- helpers -----------------------------------------------------------
 

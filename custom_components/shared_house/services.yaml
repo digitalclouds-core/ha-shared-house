@@ -90,6 +90,14 @@ complete_job:
       example: lucas
       selector:
         text:
+    hours:
+      example: 2.5
+      selector:
+        number:
+          min: 0.25
+          max: 100
+          step: 0.25
+          mode: box
     config_entry_id:
       selector:
         config_entry:
@@ -149,6 +157,30 @@ adjust_credit:
       example: Correction
       selector:
         text:
+    config_entry_id:
+      selector:
+        config_entry:
+          integration: shared_house
+log_hours:
+  fields:
+    job:
+      required: true
+      example: mow
+      selector:
+        text:
+    member:
+      example: lucas
+      selector:
+        text:
+    hours:
+      required: true
+      example: 2.5
+      selector:
+        number:
+          min: 0.25
+          max: 100
+          step: 0.25
+          mode: box
     config_entry_id:
       selector:
         config_entry:

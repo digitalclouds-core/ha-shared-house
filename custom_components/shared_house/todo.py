@@ -96,7 +96,8 @@ class _Jobs(SharedHouseEntity, TodoListEntity):
 
     @staticmethod
     def _title(item: BoardItem) -> str:
-        return ("🔴 " if item.job.priority == "urgent" else "") + f"{item.job.name} · {money(item.price)}"
+        value = ("≈" if item.job.pricing == "hourly" else "") + money(item.price)
+        return ("🔴 " if item.job.priority == "urgent" else "") + f"{item.job.name} · {value}"
 
     @staticmethod
     def _tags(item: BoardItem) -> str:
@@ -107,7 +108,7 @@ class _Jobs(SharedHouseEntity, TodoListEntity):
     def _hourly(self, item: BoardItem) -> str | None:
         if item.job.pricing != "hourly":
             return None
-        return f"{item.job.hours:g}h at {money(self.board.settings.rate)}/h"
+        return f"Estimate {item.job.hours:g}h at {money(self.board.settings.rate)}/h, paid on hours logged"
 
 
 class JobBoardList(_Jobs):
@@ -164,13 +165,17 @@ class UnitJobs(_Jobs):
     def _update_attrs(self) -> None:
         items = []
         for i in self.board.unit_items(self.house_unit.id):
-            pending = i.state["status"] == "pending"
+            status = i.state["status"]
             names = self.board.names(i.state["claimants"])
+            waiting = {
+                "pending": "Waiting for sign-off",
+                "logging": "Log your hours from the notification",
+            }.get(status)
             items.append(
                 self._item(
                     i,
-                    "⏳ " + self._title(i).removeprefix("🔴 ") if pending else self._title(i),
-                    "Waiting for sign-off" if pending else None,
+                    "⏳ " + self._title(i).removeprefix("🔴 ") if waiting else self._title(i),
+                    waiting,
                     names if len(i.state["claimants"]) > 1 or len(self.house_unit.members) > 1 else None,
                     i.job.done,
                     self._hourly(i),
@@ -211,8 +216,9 @@ class JobApprovals(_Jobs):
         self._attr_todo_items = [
             self._item(
                 i,
-                f"{i.job.name} · {money(i.price)}",
+                f"{i.job.name} · {money(sum(self.board.shares(i.job).values()))}",
                 f"By {self.board.names(i.state['claimants'])}",
+                i.job.pricing == "hourly" and f"{self.board.logged_hours(i.job):g}h logged (estimate {i.job.hours:g}h)",
                 i.job.done and f"Done means: {i.job.done}",
             )
             for i in self.board.items("pending")

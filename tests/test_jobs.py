@@ -144,7 +144,7 @@ async def test_claim_finish_and_approve_earns_credit(hass, house):
     events = async_capture_events(hass, f"{DOMAIN}_job")
     assert titled(phones["noah"], "3 new jobs") and not titled(phones["jake"], "3 new jobs")
     board = [i["summary"] for i in await items(hass, "todo.home_job_board")]
-    assert "Clean the gutters · $60" in board and "Mow · $45" in board
+    assert "Clean the gutters · $60" in board and "Mow · ≈$45" in board
 
     await tick_todo(hass, "todo.home_job_board", "clean_the_gutters", users["noah"])
     assert [i["summary"] for i in await items(hass, "todo.home_noah_jobs")] == ["Clean the gutters · $60"]
@@ -171,21 +171,56 @@ async def test_claim_finish_and_approve_earns_credit(hass, house):
     ]
 
 
-async def test_adjust_with_hours_and_shared_split(hass, house):
+def reply(hass, data, user, text=None):
+    action = data["data"]["actions"][-1 if text is None else 0]["action"]
+    hass.bus.async_fire(
+        "mobile_app_notification_action", {"action": action} | ({"reply_text": text} if text else {}), context=ctx(user)
+    )
+
+
+async def test_shared_hourly_job_pays_logged_hours(hass, house):
     _, users, phones = house
     await tick_todo(hass, "todo.home_job_board", "mow", users["noah"])
     await tick_todo(hass, "todo.home_job_board", "mow", users["lucas"])
     assert titled(phones["noah"], "Job shared")
     await tick_todo(hass, "todo.home_lucas_jobs", "mow", users["lucas"])
+    (noah_ask,) = titled(phones["noah"], "How long did it take?")
+    (lucas_ask,) = titled(phones["lucas"], "How long did it take?")
+    assert (await items(hass, "todo.home_lucas_jobs"))[0]["summary"].startswith("⏳ Mow")
+
+    reply(hass, noah_ask, users["noah"], "1")
+    await hass.async_block_till_done()
+    assert not titled(phones["jake"], "Approve: Mow")
+    reply(hass, lucas_ask, users["lucas"], "2h")
+    await hass.async_block_till_done()
     (ask,) = titled(phones["jake"], "Approve: Mow")
+    assert "$90" in ask["message"] and "⚠️ 3h logged (estimate 1.5h)" in ask["message"]
+    assert "Noah $30, Lucas $60" in ask["message"]
+    (pending,) = await items(hass, "todo.home_job_approvals")
+    assert pending["summary"] == "Mow · $90"
+
     hass.bus.async_fire(
         "mobile_app_notification_action",
         {"action": ask["data"]["actions"][1]["action"], "reply_text": "2.5h"},
         context=ctx(users["jake"]),
     )
     await hass.async_block_till_done()
-    assert float(hass.states.get("sensor.home_noah_credit").state) == 37.5
-    assert float(hass.states.get("sensor.home_lucas_credit").state) == 37.5
+    assert float(hass.states.get("sensor.home_noah_credit").state) == 25
+    assert float(hass.states.get("sensor.home_lucas_credit").state) == 50
+
+
+async def test_unanswered_hours_fall_back_to_estimate(hass, house, freezer):
+    _, users, phones = house
+    await tick_todo(hass, "todo.home_job_board", "mow", users["noah"])
+    await tick_todo(hass, "todo.home_noah_jobs", "mow", users["noah"])
+    (ask,) = titled(phones["noah"], "How long did it take?")
+    reply(hass, ask, users["noah"], "ages")
+    await hass.async_block_till_done()
+    assert titled(phones["noah"], "Couldn't do that")
+    assert len(titled(phones["noah"], "How long did it take?")) == 2
+    await move(hass, freezer, at(8, 11, 10))
+    (approve,) = titled(phones["jake"], "Approve: Mow")
+    assert "1.5h logged (estimate 1.5h)" in approve["message"] and "⚠️" not in approve["message"]
 
 
 async def test_rules_eligibility_chores_first_and_approver(hass, house, freezer):
@@ -233,7 +268,9 @@ async def test_claims_expire_and_repeat_jobs_come_back(hass, house, freezer):
     assert titled(phones["noah"], "Job released")
     assert not await items(hass, "todo.home_noah_jobs")
 
-    await hass.services.async_call(DOMAIN, "complete_job", {"job": "mow"}, blocking=True, context=ctx(users["jake"]))
+    await hass.services.async_call(
+        DOMAIN, "complete_job", {"job": "mow", "hours": 1.5}, blocking=True, context=ctx(users["jake"])
+    )
     assert "mow" not in [i["uid"] for i in await items(hass, "todo.home_job_board")]
     await move(hass, freezer, at(24, 0, 0).replace(second=5))
     assert "mow" not in [i["uid"] for i in await items(hass, "todo.home_job_board")]
@@ -301,7 +338,7 @@ async def test_job_and_settings_forms(hass, house):
     assert result["type"] == "create_entry" and result["title"] == "Job · Paint the deck"
     await hass.async_block_till_done()
     deck = next(i for i in await items(hass, "todo.home_job_board") if i["uid"] == "paint_the_deck")
-    assert deck["summary"] == "Paint the deck · $180" and deck["due"] == "2027-01-31"
+    assert deck["summary"] == "Paint the deck · ≈$180" and deck["due"] == "2027-01-31"
 
     result = await hass.config_entries.options.async_init(entry.entry_id)
     result = await hass.config_entries.options.async_configure(result["flow_id"], {"next_step_id": "jobs"})
@@ -318,7 +355,7 @@ async def test_job_and_settings_forms(hass, house):
     )
     await hass.async_block_till_done()
     deck = next(i for i in await items(hass, "todo.home_job_board") if i["uid"] == "paint_the_deck")
-    assert deck["summary"] == "Paint the deck · $210"
+    assert deck["summary"] == "Paint the deck · ≈$210"
 
 
 async def test_jobs_opening_at_midnight_wait_for_morning(hass, house, freezer):

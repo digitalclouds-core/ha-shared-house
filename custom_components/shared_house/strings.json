@@ -192,6 +192,10 @@
         "config_entry_id": {
           "name": "Config entry",
           "description": "Only this Shared House."
+        },
+        "hours": {
+          "name": "Hours",
+          "description": "Hours actually worked, for hourly jobs."
         }
       }
     },
@@ -246,6 +250,28 @@
         "note": {
           "name": "Note",
           "description": "Why."
+        },
+        "config_entry_id": {
+          "name": "Config entry",
+          "description": "Only this Shared House."
+        }
+      }
+    },
+    "log_hours": {
+      "name": "Log hours",
+      "description": "Logs the hours someone actually spent on an hourly job they finished.",
+      "fields": {
+        "job": {
+          "name": "Job",
+          "description": "Job id, e.g. mow."
+        },
+        "member": {
+          "name": "Member",
+          "description": "Member id. Defaults to whoever runs the action."
+        },
+        "hours": {
+          "name": "Hours",
+          "description": "Hours actually worked, for hourly jobs."
         },
         "config_entry_id": {
           "name": "Config entry",

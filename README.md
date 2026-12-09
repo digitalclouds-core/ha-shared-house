@@ -54,6 +54,7 @@ Paid house jobs, separate from chores: maintenance, repairs, garden work, anythi
 - **Add a job:** Settings → Devices & services → Shared House → Add job. Give it a type, a priority (urgent jobs go to the top of the board and alert straight away), a fixed price or hours at the house rate, who can do it (empty = anyone), and when it comes up: once (optional deadline), on a schedule (every N days/weeks/months), or N after it was last done.
 - **Job board** (`todo.<house>_job_board`): tick a job to claim it, or tick one someone else has to join them (credit is split evenly); tick your own claim again to let it go.
 - **Your jobs** (`todo.<house>_<unit>_jobs`): tick when done to send it for sign-off; delete it to hand it back. Claims lapse after a few days.
+- **Hourly jobs pay for hours actually worked.** The board shows the estimate (`≈$60`). When an hourly job is ticked done, everyone on it is asked how long it took (reply `2.5`, `2h30` or `90m`); credit is their hours × the house rate, so shared jobs split by time worked. Anyone who doesn't answer within 3 hours is counted at their share of the estimate. Sign-off shows hours logged against the estimate and flags anything over 1.5×. Fixed-price jobs pay their price, split evenly.
 - **Sign-off:** the approver gets Approve / Adjust / Not yet buttons. Adjust takes an amount (`40`) or hours (`2.5h`). The `Job approvals` list works too: tick to approve, delete to send back. Jobs under the auto-approve limit are credited straight away.
 - **Credit** is recorded per person in a ledger (`sensor.<house>_<member>_credit`, with the unit total and recent entries as attributes). Units marked as not earning credit (usually whoever pays for the house) log their jobs as money saved instead (`sensor.<house>_jobs_saved`).
 - **Chores first:** with it on, nobody can take a job while their unit has overdue chores.
@@ -84,7 +85,8 @@ Paid house jobs, separate from chores: maintenance, repairs, garden work, anythi
 - `shared_house.complete_chore` (`chore`, optional `unit`, which takes a unit or member id): ticks today's open item for that chore and credits whoever made the call, worked out from their HA user and person. Good for an NFC tag on the dishwasher.
 - `shared_house.swap` (`unit_a`, `unit_b`, which take unit or member ids): swaps two units' groups for the current week.
 - `shared_house.reassign_chore` (`chore`, `to`, optional `unit`): hands today's open item to another unit.
-- `shared_house.claim_job`, `release_job`, `complete_job` (`job`, optional `member`, defaulting to the caller): the job board steps.
+- `shared_house.claim_job`, `release_job`, `complete_job` (`job`, optional `member`, defaulting to the caller; `complete_job` also takes `hours`): the job board steps.
+- `shared_house.log_hours` (`job`, `hours`, optional `member`): logs actual hours on a finished hourly job.
 - `shared_house.approve_job` (`job`, optional `amount`) and `reject_job` (`job`, optional `reason`): sign-off, approver only.
 - `shared_house.adjust_credit` (`member`, `amount`, `note`): a ledger entry outside any job; negative takes credit away.
 

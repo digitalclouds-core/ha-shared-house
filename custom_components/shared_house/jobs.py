@@ -188,6 +188,20 @@ def parse_amount(text: str, rate: float) -> float:
         raise RosterError(f"Can't read '{text}' as an amount: try 40 or 2.5h") from err
 
 
+def parse_hours(text: str) -> float:
+    """'2.5', '2.5h', '2h30' or '90m' to hours."""
+    cleaned = text.strip().lower().replace(" ", "").removesuffix("rs").removesuffix("our")
+    try:
+        if cleaned.endswith(("m", "min", "mins")):
+            return round(float(cleaned.rstrip("mins")) / 60, 2)
+        if "h" in cleaned:
+            hours, _, minutes = cleaned.partition("h")
+            return round(float(hours or 0) + (float(minutes) / 60 if minutes else 0), 2)
+        return round(float(cleaned), 2)
+    except ValueError as err:
+        raise RosterError(f"Can't read '{text}' as hours: try 2.5 or 90m") from err
+
+
 def balances(ledger: Iterable[Mapping[str, Any]]) -> dict[str, float]:
     totals: dict[str, float] = {}
     for entry in ledger:
