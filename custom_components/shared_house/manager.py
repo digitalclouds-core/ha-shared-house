@@ -131,10 +131,11 @@ class HouseManager:
     def _open_early(self, now: datetime) -> None:
         """Put tomorrow's evening-before chores on tonight's list once their time comes."""
         current = {s.uid for specs in self.items.values() for s in specs}
+        tomorrow = self.tomorrow_assignments()
         expected = {
             s.uid
             for u in self.house.units
-            for s in self.house.early_items_for(u.id, self.today, now.time(), self.assignments)
+            for s in self.house.early_items_for(u.id, self.today, now.time(), self.assignments, tomorrow)
         }
         if expected - current:
             self._refresh()
@@ -173,9 +174,10 @@ class HouseManager:
         self.week_start = self.house.week_start(self.today)
         self.assignments = self.house.assignments(self.week_start, self.swaps_for(self.week_start))
         now = dt_util.now()
+        tomorrow = self.tomorrow_assignments()
         items = {
             u.id: self.house.items_for(u.id, self.today, self.assignments)
-            + self.house.early_items_for(u.id, self.today, now.time(), self.assignments)
+            + self.house.early_items_for(u.id, self.today, now.time(), self.assignments, tomorrow)
             for u in self.house.units
         }
         self._starts = {}
@@ -254,6 +256,10 @@ class HouseManager:
         return datetime.combine(
             spec.due_date, spec.due_time or self.reminders.default_due, tzinfo=dt_util.get_default_time_zone()
         )
+
+    def tomorrow_assignments(self) -> dict[str, str]:
+        ws = self.house.week_start(self.today + timedelta(days=1))
+        return self.assignments if ws == self.week_start else self.house.assignments(ws, self.swaps_for(ws))
 
     def swaps_for(self, week_start: date) -> list[tuple[str, str]]:
         return [tuple(p) for p in self._data["swaps"].get(week_start.isoformat(), [])]

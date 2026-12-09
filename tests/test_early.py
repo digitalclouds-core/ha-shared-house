@@ -1,5 +1,5 @@
 import copy
-from datetime import date, datetime, time
+from datetime import date, datetime, time, timedelta
 
 import pytest
 from homeassistant.core import Context
@@ -73,3 +73,28 @@ async def test_evening_before_chore(hass, freezer, hass_admin_user):
     assert manager.is_done(tomorrow_uid)
     assert tomorrow_uid in {s.uid for specs in manager.items.values() for s in specs}
     assert tomorrow_uid not in manager._data["missed"]
+
+
+def test_evening_chore_goes_to_tomorrows_holder_if_home_tonight():
+    from custom_components.shared_house.roster import House, parse_groups, parse_members
+
+    h = House(date(2026, 12, 7), parse_members(MEMBERS), parse_groups(EARLY))
+    evening = time(19)
+
+    def holder(day: date) -> str:
+        tonight = h.assignments(h.week_start(day))
+        tomorrow = h.assignments(h.week_start(day + timedelta(days=1)))
+        return next(
+            u.id
+            for u in h.units
+            if any(s.chore_id == "unload" for s in h.early_items_for(u.id, day, evening, tonight, tomorrow))
+        )
+
+    # The night before Noah arrives (kitchen is his tomorrow), whoever is home tonight does it.
+    assert h.assignments(date(2026, 12, 21))["kitchen"] == "noah"
+    assert holder(date(2026, 12, 20)) == "parents"
+    # Noah's last night with the kitchen: it's the parents' tomorrow and they're home, so it's theirs.
+    assert h.assignments(date(2026, 12, 28))["kitchen"] == "parents"
+    assert holder(date(2026, 12, 27)) == "parents"
+    # Mid-week it stays with whoever has the week.
+    assert holder(date(2026, 12, 23)) == "noah"

@@ -257,26 +257,44 @@ class House:
                 )
         return sorted(items, key=lambda i: (i.due_date, i.due_time or time.max))
 
-    def early_items_for(self, unit_id: str, today: date, now: time, assignments: Mapping[str, str]) -> list[ItemSpec]:
-        """Tomorrow's daily chores that whoever is on tonight can do this evening."""
-        tomorrow = today + timedelta(days=1)
-        ws = self.week_start(tomorrow)
-        return [
-            ItemSpec(
-                f"{ws}:{group.id}:{chore.id}:{tomorrow}",
-                f"{chore.name} · for tomorrow",
-                tomorrow,
-                chore.due_time,
-                chore.done,
-                group.id,
-                chore.id,
-                "early",
+    def early_items_for(
+        self,
+        unit_id: str,
+        today: date,
+        now: time,
+        tonight: Mapping[str, str],
+        tomorrow: Mapping[str, str],
+    ) -> list[ItemSpec]:
+        """Tomorrow's daily chores that can be done this evening.
+
+        They go to whoever has the chore tomorrow, if they're home tonight;
+        otherwise (the night before someone arrives) to whoever has it tonight.
+        """
+        home = self.present(self.week_start(today))
+        nxt = today + timedelta(days=1)
+        ws = self.week_start(nxt)
+        items = []
+        for group in self.groups:
+            holder = tomorrow.get(group.id)
+            if holder not in home:
+                holder = tonight.get(group.id)
+            if holder != unit_id:
+                continue
+            items.extend(
+                ItemSpec(
+                    f"{ws}:{group.id}:{chore.id}:{nxt}",
+                    f"{chore.name} · for tomorrow",
+                    nxt,
+                    chore.due_time,
+                    chore.done,
+                    group.id,
+                    chore.id,
+                    "early",
+                )
+                for chore in group.chores
+                if chore.frequency == "daily" and chore.early_from and now >= chore.early_from
             )
-            for group in self.groups
-            if assignments.get(group.id) == unit_id
-            for chore in group.chores
-            if chore.frequency == "daily" and chore.early_from and now >= chore.early_from
-        ]
+        return items
 
     def duties_for(self, unit_id: str, assignments: Mapping[str, str]) -> list[str]:
         """Standing duties: no tick, just keep on top of them."""
