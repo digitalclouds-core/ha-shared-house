@@ -286,7 +286,8 @@ class MemberFlow(_Flow):
             data["unit"] = "" if data.get("unit") in (None, OWN, data["id"]) else data["unit"]
             data["notify_target"] = "" if data.get("notify_target") in (None, NONE) else data["notify_target"]
             if data.get("residency") != "alternate_weeks":
-                data.pop("home_from", None)
+                for key in ("home_from", "leaves_at", "arrives_at"):
+                    data.pop(key, None)
             self._data = data
             return await self._save(self.async_step_user)
         entry = self._get_entry()
@@ -307,6 +308,8 @@ class MemberFlow(_Flow):
                 vol.Optional("unit_name"): TextSelector(),
                 vol.Required("residency", default="always"): _select(["always", "alternate_weeks"], "residency"),
                 vol.Optional("home_from"): DateSelector(),
+                vol.Optional("leaves_at"): TimeSelector(),
+                vol.Optional("arrives_at"): TimeSelector(),
                 vol.Required("notify_target"): _select(phones),
                 vol.Required("notify", default=True): BooleanSelector(),
             }

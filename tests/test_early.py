@@ -82,13 +82,7 @@ def test_evening_chore_goes_to_tomorrows_holder_if_home_tonight():
     evening = time(19)
 
     def holder(day: date) -> str:
-        tonight = h.assignments(h.week_start(day))
-        tomorrow = h.assignments(h.week_start(day + timedelta(days=1)))
-        return next(
-            u.id
-            for u in h.units
-            if any(s.chore_id == "unload" for s in h.early_items_for(u.id, day, evening, tonight, tomorrow))
-        )
+        return early_holder(h, day, evening)
 
     # The night before Noah arrives (kitchen is his tomorrow), whoever is home tonight does it.
     assert h.assignments(date(2026, 12, 21))["kitchen"] == "noah"
@@ -98,3 +92,52 @@ def test_evening_chore_goes_to_tomorrows_holder_if_home_tonight():
     assert holder(date(2026, 12, 27)) == "parents"
     # Mid-week it stays with whoever has the week.
     assert holder(date(2026, 12, 23)) == "noah"
+
+
+def early_holder(h, day: date, now: time) -> str:
+    ws = h.week_start(day)
+    previous = h.assignments(ws - timedelta(weeks=1))
+    tonight = h.assignments(ws)
+    tomorrow = h.assignments(h.week_start(day + timedelta(days=1)))
+    return next(
+        u.id
+        for u in h.units
+        if any(s.chore_id == "unload" for s in h.early_items_for(u.id, day, now, previous, tonight, tomorrow))
+    )
+
+
+def switching_house():
+    from custom_components.shared_house.roster import House, parse_groups, parse_members
+
+    members = [m | {"leaves_at": "12:00", "arrives_at": "18:30"} if m["name"] == "Noah" else m for m in MEMBERS]
+    return House(date(2026, 12, 7), parse_members(members, CHANGEOVER), parse_groups(EARLY))
+
+
+def chores_on(h, unit: str, day: date) -> dict[str, str]:
+    ws = h.week_start(day)
+    specs = h.items_for(unit, day, h.assignments(ws), h.assignments(ws - timedelta(weeks=1)))
+    return {s.chore_id: s for s in specs if s.due_date == day}
+
+
+def test_switch_day_arrival_keeps_early_chores_with_last_week():
+    h = switching_house()
+    arrive = date(2026, 12, 21)
+    assert h.assignments(arrive)["kitchen"] == "noah"
+    parents, noah = chores_on(h, "parents", arrive), chores_on(h, "noah", arrive)
+    assert {"unload", "sink_check"} <= parents.keys()
+    assert "unload" not in noah and "sink_check" not in noah
+    assert "unload" in chores_on(h, "noah", date(2026, 12, 22))
+    assert early_holder(h, date(2026, 12, 20), time(20)) == "parents"
+
+
+def test_switch_day_departure_keeps_morning_chores_and_moves_changeover():
+    h = switching_house()
+    leave = date(2026, 12, 28)
+    noah, parents = chores_on(h, "noah", leave), chores_on(h, "parents", leave)
+    assert "unload" in noah and "sink_check" not in noah
+    assert "sink_check" in parents and "unload" not in parents
+    changeover = [s for s in noah.values() if s.group_id == "changeover"]
+    assert changeover and all(s.due_time == time(12) for s in changeover)
+    assert all(s.uid.startswith("2026-12-21:changeover:noah:") for s in changeover)
+    assert not [s for s in chores_on(h, "noah", date(2026, 12, 27)).values() if s.group_id == "changeover"]
+    assert early_holder(h, date(2026, 12, 27), time(20)) == "noah"

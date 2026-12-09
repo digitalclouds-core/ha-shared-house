@@ -298,12 +298,16 @@
             "residency": "Lives here",
             "home_from": "A week start when they're home",
             "notify_target": "Phone for reminders",
-            "notify": "Send reminders"
+            "notify": "Send reminders",
+            "leaves_at": "Leaves on switch day around",
+            "arrives_at": "Back on switch day around"
           },
           "data_description": {
             "unit": "Members in the same unit share one list and one turn. Pick an existing unit or type a new id (lowercase, no spaces).",
             "unit_name": "Optional display name for the unit, e.g. The Kidults.",
-            "home_from": "Only for week-on/week-off: any roster week start when they're with you."
+            "home_from": "Only for week-on/week-off: any roster week start when they're with you.",
+            "leaves_at": "Week on, week off only. Switch-day chores due before this stay theirs, and their changeover jobs are due by then.",
+            "arrives_at": "Week on, week off only. Switch-day chores due before this go to whoever had the week before."
           }
         }
       },

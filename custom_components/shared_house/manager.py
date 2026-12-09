@@ -135,7 +135,9 @@ class HouseManager:
         expected = {
             s.uid
             for u in self.house.units
-            for s in self.house.early_items_for(u.id, self.today, now.time(), self.assignments, tomorrow)
+            for s in self.house.early_items_for(
+                u.id, self.today, now.time(), self.previous_assignments, self.assignments, tomorrow
+            )
         }
         if expected - current:
             self._refresh()
@@ -174,10 +176,14 @@ class HouseManager:
         self.week_start = self.house.week_start(self.today)
         self.assignments = self.house.assignments(self.week_start, self.swaps_for(self.week_start))
         now = dt_util.now()
+        prior = self.week_start - timedelta(weeks=1)
+        self.previous_assignments = self.house.assignments(prior, self.swaps_for(prior))
         tomorrow = self.tomorrow_assignments()
         items = {
-            u.id: self.house.items_for(u.id, self.today, self.assignments)
-            + self.house.early_items_for(u.id, self.today, now.time(), self.assignments, tomorrow)
+            u.id: self.house.items_for(u.id, self.today, self.assignments, self.previous_assignments)
+            + self.house.early_items_for(
+                u.id, self.today, now.time(), self.previous_assignments, self.assignments, tomorrow
+            )
             for u in self.house.units
         }
         self._starts = {}

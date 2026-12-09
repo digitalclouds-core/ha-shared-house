@@ -90,6 +90,8 @@ class Member:
     unit_name: str | None = None
     notify: bool = True
     notify_target: str | None = None
+    leaves_at: time | None = None
+    arrives_at: time | None = None
 
     def is_home(self, week_start: date) -> bool:
         if self.residency == "always" or self.home_from is None:
@@ -223,19 +225,68 @@ class House:
         end = ws + timedelta(days=6)
         return any(ws <= date(d.year, d.month, chore.day) <= end for d in (ws, end))
 
-    def items_for(self, unit_id: str, today: date, assignments: Mapping[str, str]) -> list[ItemSpec]:
+    def _moving(self, unit_id: str | None, ws: date, arriving: bool) -> list[Member]:
+        unit = self.unit(unit_id) if unit_id else None
+        before, after = ws - timedelta(weeks=1), ws
+        if unit is None:
+            return []
+        return [
+            m
+            for m in unit.members
+            if self.member_home(m, after if arriving else before)
+            and not self.member_home(m, before if arriving else after)
+        ]
+
+    def departure(self, unit_id: str | None, ws: date) -> time | None:
+        """When a unit leaving at this switch is last home, if its members set a time."""
+        times = [m.leaves_at for m in self._moving(unit_id, ws, arriving=False) if m.leaves_at]
+        return max(times) if times else None
+
+    def arrival(self, unit_id: str | None, ws: date) -> time | None:
+        """When a unit arriving at this switch is first home, if its members set a time."""
+        times = [m.arrives_at for m in self._moving(unit_id, ws, arriving=True) if m.arrives_at]
+        return min(times) if times else None
+
+    def daily_holder(
+        self,
+        group_id: str,
+        due: time | None,
+        day: date,
+        assignments: Mapping[str, str],
+        previous: Mapping[str, str] | None,
+    ) -> str | None:
+        """Who does a daily chore on a given day. On switch day, chores due before the leaver
+        goes stay with them, and chores due before the arriver is back stay with last week's holder."""
+        holder = assignments.get(group_id)
+        ws = self.week_start(day)
+        if day != ws or not previous or previous.get(group_id) in (None, holder):
+            return holder
+        outgoing = previous[group_id]
+        at = due or time.max
+        leaves = self.departure(outgoing, ws)
+        if leaves:
+            return outgoing if at < leaves else holder
+        arrives = self.arrival(holder, ws)
+        return outgoing if arrives and at < arrives else holder
+
+    def items_for(
+        self,
+        unit_id: str,
+        today: date,
+        assignments: Mapping[str, str],
+        previous: Mapping[str, str] | None = None,
+    ) -> list[ItemSpec]:
         unit = self.unit(unit_id)
         if unit is None:
             return []
         ws = self.week_start(today)
         items: list[ItemSpec] = []
         for group in self.groups:
-            if assignments.get(group.id) != unit_id:
-                continue
             for chore in group.chores:
                 if chore.frequency == "daily":
-                    items.append(_spec(f"{ws}:{group.id}:{chore.id}:{today}", chore, today, group.id))
-                elif (
+                    if self.daily_holder(group.id, chore.due_time, today, assignments, previous) == unit_id:
+                        items.append(_spec(f"{ws}:{group.id}:{chore.id}:{today}", chore, today, group.id))
+                elif assignments.get(group.id) == unit_id and (
                     chore.frequency == "weekly"
                     or (chore.frequency == "fortnightly" and self.fortnight_week(ws) == chore.week)
                     or (chore.frequency == "monthly" and self.monthly_due(chore, ws))
@@ -243,14 +294,31 @@ class House:
                     offset = 6 if chore.weekday is None else (chore.weekday - ws.weekday()) % 7
                     items.append(_spec(f"{ws}:{group.id}:{chore.id}", chore, ws + timedelta(days=offset), group.id))
         last_day = ws + timedelta(days=6)
+        prior = ws - timedelta(weeks=1)
         for member in unit.members:
-            if (
-                member.changeover_chores
-                and today == last_day
+            if not member.changeover_chores:
+                continue
+            prefix = f"{member.name}: " if len(unit.members) > 1 else ""
+            if member.leaves_at:
+                if today == ws and self.member_home(member, prior) and not self.member_home(member, ws):
+                    items.extend(
+                        ItemSpec(
+                            f"{prior}:changeover:{member.id}:{c.id}",
+                            prefix + c.name,
+                            today,
+                            member.leaves_at,
+                            c.done,
+                            "changeover",
+                            c.id,
+                            "changeover",
+                        )
+                        for c in member.changeover_chores
+                    )
+            elif (
+                today == last_day
                 and self.member_home(member, ws)
                 and not self.member_home(member, ws + timedelta(weeks=1))
             ):
-                prefix = f"{member.name}: " if len(unit.members) > 1 else ""
                 items.extend(
                     _spec(f"{ws}:changeover:{member.id}:{c.id}", c, last_day, "changeover", prefix)
                     for c in member.changeover_chores
@@ -262,38 +330,40 @@ class House:
         unit_id: str,
         today: date,
         now: time,
+        previous: Mapping[str, str] | None,
         tonight: Mapping[str, str],
         tomorrow: Mapping[str, str],
     ) -> list[ItemSpec]:
         """Tomorrow's daily chores that can be done this evening.
 
-        They go to whoever has the chore tomorrow, if they're home tonight;
-        otherwise (the night before someone arrives) to whoever has it tonight.
+        They go to whoever does the chore tomorrow, if they're home tonight;
+        otherwise (the night before someone arrives) to whoever does it today.
         """
         home = self.present(self.week_start(today))
         nxt = today + timedelta(days=1)
         ws = self.week_start(nxt)
+        before_tomorrow = tonight if ws != self.week_start(today) else previous
         items = []
         for group in self.groups:
-            holder = tomorrow.get(group.id)
-            if holder not in home:
-                holder = tonight.get(group.id)
-            if holder != unit_id:
-                continue
-            items.extend(
-                ItemSpec(
-                    f"{ws}:{group.id}:{chore.id}:{nxt}",
-                    f"{chore.name} · for tomorrow",
-                    nxt,
-                    chore.due_time,
-                    chore.done,
-                    group.id,
-                    chore.id,
-                    "early",
-                )
-                for chore in group.chores
-                if chore.frequency == "daily" and chore.early_from and now >= chore.early_from
-            )
+            for chore in group.chores:
+                if chore.frequency != "daily" or not chore.early_from or now < chore.early_from:
+                    continue
+                holder = self.daily_holder(group.id, chore.due_time, nxt, tomorrow, before_tomorrow)
+                if holder not in home:
+                    holder = self.daily_holder(group.id, chore.due_time, today, tonight, previous)
+                if holder == unit_id:
+                    items.append(
+                        ItemSpec(
+                            f"{ws}:{group.id}:{chore.id}:{nxt}",
+                            f"{chore.name} · for tomorrow",
+                            nxt,
+                            chore.due_time,
+                            chore.done,
+                            group.id,
+                            chore.id,
+                            "early",
+                        )
+                    )
         return items
 
     def duties_for(self, unit_id: str, assignments: Mapping[str, str]) -> list[str]:
@@ -513,6 +583,8 @@ def parse_members(raw: Any, default_changeover: Any = None) -> tuple[Member, ...
                 residency=residency,
                 home_from=home_from,
                 changeover_chores=parse_chores(changeover, f"{where} changeover"),
+                leaves_at=_time(m.get("leaves_at"), where),
+                arrives_at=_time(m.get("arrives_at"), where),
             )
         )
     _unique([m.id for m in members], "members")
