@@ -61,6 +61,8 @@ class Chore:
     when: tuple[Trigger, ...] = ()
     window: timedelta = timedelta(hours=12)
     hold: timedelta = timedelta(minutes=10)
+    early_from: time | None = None
+    early_remind: time | None = None
 
     @property
     def triggered(self) -> bool:
@@ -255,6 +257,27 @@ class House:
                 )
         return sorted(items, key=lambda i: (i.due_date, i.due_time or time.max))
 
+    def early_items_for(self, unit_id: str, today: date, now: time, assignments: Mapping[str, str]) -> list[ItemSpec]:
+        """Tomorrow's daily chores that whoever is on tonight can do this evening."""
+        tomorrow = today + timedelta(days=1)
+        ws = self.week_start(tomorrow)
+        return [
+            ItemSpec(
+                f"{ws}:{group.id}:{chore.id}:{tomorrow}",
+                f"{chore.name} · for tomorrow",
+                tomorrow,
+                chore.due_time,
+                chore.done,
+                group.id,
+                chore.id,
+                "early",
+            )
+            for group in self.groups
+            if assignments.get(group.id) == unit_id
+            for chore in group.chores
+            if chore.frequency == "daily" and chore.early_from and now >= chore.early_from
+        ]
+
     def duties_for(self, unit_id: str, assignments: Mapping[str, str]) -> list[str]:
         """Standing duties: no tick, just keep on top of them."""
         return [c.name for c in self._held(unit_id, assignments) if c.frequency == "as_needed" and not c.triggered]
@@ -352,6 +375,8 @@ def parse_chore(raw: Mapping[str, Any], where: str) -> Chore:
         when=when,
         window=timedelta(hours=_number(raw.get("window", 12), f"{where} window", minimum=1)),
         hold=timedelta(minutes=_number(raw.get("for", 10), f"{where} for", minimum=0)),
+        early_from=_time(raw.get("early_from"), where) if freq == "daily" else None,
+        early_remind=_time(raw.get("early_remind"), where) if freq == "daily" else None,
     )
 
 

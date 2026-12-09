@@ -387,14 +387,18 @@
             "value": "Value",
             "labels": "Labels",
             "window": "Time to do it",
-            "hold": "Ignore blips shorter than"
+            "hold": "Ignore blips shorter than",
+            "early_from": "Can be done the evening before, from",
+            "early_remind": "Evening-before reminder"
           },
           "data_description": {
             "week": "Week 1 is the first roster week, then every second week.",
             "day": "Shows in the roster week holding this day (1–28).",
             "normal": "For 'isn't normal': comma-separated states that are fine, e.g. installed, no_warning.",
             "labels": "Optional, comma-separated, one per sensor (e.g. Main, Tower); shown on the chore.",
-            "window": "Hours to complete it. Overnight alerts start the clock when quiet hours end."
+            "window": "Hours to complete it. Overnight alerts start the clock when quiet hours end.",
+            "early_from": "Tomorrow's chore shows on tonight's list from this time; doing it tonight covers the morning.",
+            "early_remind": "Goes to whoever is on tonight if it isn't done yet, even in quiet hours."
           }
         }
       },

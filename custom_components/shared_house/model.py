@@ -50,7 +50,7 @@ def chore_raw(data: Mapping[str, Any], changeover: bool = False) -> dict[str, An
         raw |= {"when": when, "window": data.get("window", 12), "for": data.get("hold", 10)}
         return raw
     raw["frequency"] = freq
-    for key in ("due", "weekday"):
+    for key in ("due", "weekday", "early_from", "early_remind"):
         if data.get(key):
             raw[key] = data[key]
     if freq == "fortnightly":
@@ -72,7 +72,7 @@ def chore_form(raw: Mapping[str, Any], changeover: bool = False) -> dict[str, An
     when = raw.get("when")
     if not when:
         data["frequency"] = raw.get("frequency", "weekly")
-        for key in ("due", "weekday", "week", "day"):
+        for key in ("due", "weekday", "week", "day", "early_from", "early_remind"):
             if raw.get(key) is not None:
                 data[key] = str(raw[key]) if key == "week" else raw[key]
         return data

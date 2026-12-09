@@ -72,6 +72,7 @@ class HouseManager:
             "last_week": None,
             "digest_day": None,
             "briefed": {},
+            "evening": {},
         }
         self._listeners: list[Callable[[], None]] = []
         self._warned: set[str] = set()
@@ -121,9 +122,49 @@ class HouseManager:
         self._check_overdue(end_of_day=False)
         now = dt_util.now()
         self._evaluate_triggers(now)
+        self._open_early(now)
         self._send_digest(now)
         self._process_reminders(now)
+        self._evening_reminders(now)
         self.jobs.tick(now)
+
+    def _open_early(self, now: datetime) -> None:
+        """Put tomorrow's evening-before chores on tonight's list once their time comes."""
+        current = {s.uid for specs in self.items.values() for s in specs}
+        expected = {
+            s.uid
+            for u in self.house.units
+            for s in self.house.early_items_for(u.id, self.today, now.time(), self.assignments)
+        }
+        if expected - current:
+            self._refresh()
+            self._notify()
+
+    def _evening_reminders(self, now: datetime) -> None:
+        """The chosen evening reminder goes out even in quiet hours: it's a time someone picked."""
+        sent: dict[str, str] = self._data.setdefault("evening", {})
+        chores = {(g.id, c.id): c for g in self.house.groups for c in g.chores}
+        for unit_id, specs in self.items.items():
+            for spec in specs:
+                chore = chores.get((spec.group_id, spec.chore_id))
+                if (
+                    spec.frequency != "early"
+                    or chore is None
+                    or chore.early_remind is None
+                    or now.time() < chore.early_remind
+                    or spec.uid in sent
+                    or self.is_done(spec.uid)
+                ):
+                    continue
+                sent[spec.uid] = now.isoformat()
+                self._send_unit(
+                    unit_id,
+                    f"Tonight: {chore.name}",
+                    "For tomorrow morning. Do it now and the morning's covered.",
+                    tag=spec.uid,
+                    uid=spec.uid,
+                )
+                self._save()
 
     @callback
     def _refresh(self, fire_events: bool = False) -> None:
@@ -131,7 +172,12 @@ class HouseManager:
         self.today = dt_util.now().date()
         self.week_start = self.house.week_start(self.today)
         self.assignments = self.house.assignments(self.week_start, self.swaps_for(self.week_start))
-        items = {u.id: self.house.items_for(u.id, self.today, self.assignments) for u in self.house.units}
+        now = dt_util.now()
+        items = {
+            u.id: self.house.items_for(u.id, self.today, self.assignments)
+            + self.house.early_items_for(u.id, self.today, now.time(), self.assignments)
+            for u in self.house.units
+        }
         self._starts = {}
         for group, chore in self._triggered_chores():
             state = self._data["triggers"].get(f"{group.id}:{chore.id}") or {}
@@ -679,7 +725,7 @@ class HouseManager:
 
     def _prune(self) -> None:
         cutoff = (self.today - timedelta(days=HISTORY_DAYS)).isoformat()
-        for key in ("completions", "overdue", "swaps", "missed", "reassigned", "reminders", "briefed"):
+        for key in ("completions", "overdue", "swaps", "missed", "reassigned", "reminders", "briefed", "evening"):
             self._data[key] = {k: v for k, v in self._data[key].items() if k[:10] >= cutoff}
         self._data["overrides"] = [o for o in self._data["overrides"] if o["end"] >= cutoff]
 

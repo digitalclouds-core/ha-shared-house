@@ -450,6 +450,9 @@ class GroupFlow(_Flow):
                 chore["weekday"] = chore.get("weekday") or END
                 fields[vol.Required("weekday")] = _select([END, *WEEKDAYS], "weekday")
             fields[vol.Optional("due")] = TimeSelector()
+            if freq == "daily":
+                fields[vol.Optional("early_from")] = TimeSelector()
+                fields[vol.Optional("early_remind")] = TimeSelector()
         errors, self._errors = self._errors, {}
         return self.async_show_form(
             step_id="timing",

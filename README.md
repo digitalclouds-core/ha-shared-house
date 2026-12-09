@@ -47,6 +47,10 @@ Choose **When a sensor says so** and the chore appears only while its sensors fl
 
 A sensor that's `unknown` or `unavailable` is ignored, and blips shorter than the hold time don't count. **Time to do it** sets the window. If a sensor trips during quiet hours, the clock starts when they end: a bin flagged at 3am with a 12-hour window is due by 7pm. A due time that would land in quiet hours moves to the next morning. The reminders are the usual ladder, starting with a "Needed" notification.
 
+## Evening-before chores
+
+A daily chore that's due early (Spotty's breakfast at 6am) can be done the night before. In the chore's timing, set **Can be done the evening before, from** (e.g. 18:00) and optionally an **Evening-before reminder** (e.g. 21:00). From that time tomorrow's chore shows on tonight's list as "… · for tomorrow"; ticking it covers the morning. The reminder goes to whoever is on tonight if it isn't done, even during quiet hours, since it's a time you chose. On changeover nights whoever is on tonight does it, and it shows as a cover on tomorrow's list.
+
 ## Jobs and credit
 
 Paid house jobs, separate from chores: maintenance, repairs, garden work, anything you'd otherwise pay someone for.
