@@ -164,13 +164,9 @@ class HouseManager:
     def _open_early(self, now: datetime) -> None:
         """Put tomorrow's evening-before chores on tonight's list once their time comes."""
         current = {s.uid for specs in self.items.values() for s in specs}
-        tomorrow = self.tomorrow_assignments()
+        weeks = self.weeks_ahead()
         expected = {
-            s.uid
-            for u in self.house.units
-            for s in self.house.early_items_for(
-                u.id, self.today, now.time(), self.previous_assignments, self.assignments, tomorrow
-            )
+            s.uid for u in self.house.units for s in self.house.early_items_for(u.id, self.today, now.time(), weeks)
         }
         if expected - current:
             self._refresh()
@@ -209,14 +205,11 @@ class HouseManager:
         self.week_start = self.house.week_start(self.today)
         self.assignments = self.house.assignments(self.week_start, self.swaps_for(self.week_start))
         now = dt_util.now()
-        prior = self.week_start - timedelta(weeks=1)
-        self.previous_assignments = self.house.assignments(prior, self.swaps_for(prior))
-        tomorrow = self.tomorrow_assignments()
+        weeks = self.weeks_ahead()
+        self.next_assignments = weeks[self.week_start + timedelta(weeks=1)]
         items = {
-            u.id: self.house.items_for(u.id, self.today, self.assignments, self.previous_assignments)
-            + self.house.early_items_for(
-                u.id, self.today, now.time(), self.previous_assignments, self.assignments, tomorrow
-            )
+            u.id: self.house.items_for(u.id, self.today, self.assignments, self.next_assignments)
+            + self.house.early_items_for(u.id, self.today, now.time(), weeks)
             for u in self.house.units
         }
         self._starts = {}
@@ -240,7 +233,9 @@ class HouseManager:
                 )
             )
             self._starts[state["uid"]] = datetime.fromisoformat(state["start"])
-        self._restore_missed_before_departure(now)
+        prior = (self.week_start - timedelta(weeks=1)).isoformat()
+        for uid in [u for u in self._data["carry"] if not u.startswith(prior)]:
+            del self._data["carry"][uid]
         self._expire_carry(now)
         for uid, rec in self._data["carry"].items():
             if rec["unit"] in items and not any(s.uid == uid for s in items[rec["unit"]]):
@@ -277,30 +272,15 @@ class HouseManager:
         self._save()
 
     def _carry_until(self, unit_id: str, spec: ItemSpec, now: datetime) -> datetime | None:
-        """Unfinished weekly-type chores stay on the list: until a leaver goes, else for another week."""
-        if spec.frequency not in CARRIED or not spec.uid.startswith((self.week_start - timedelta(weeks=1)).isoformat()):
+        """Unfinished weekly-type chores stay on the list for another week if their holder is still here."""
+        prior = (self.week_start - timedelta(weeks=1)).isoformat()
+        if (
+            spec.frequency not in CARRIED
+            or not spec.uid.startswith(prior)
+            or unit_id not in self.house.present(self.week_start)
+        ):
             return None
-        if unit_id not in self.house.present(self.week_start):
-            leaves = self.house.departure(unit_id, self.week_start)
-            if leaves is None:
-                return None
-            until = datetime.combine(self.week_start, leaves, now.tzinfo)
-        else:
-            until = datetime.combine(self.week_start + timedelta(weeks=1), time.min, now.tzinfo)
-        return until if until > now else None
-
-    def _restore_missed_before_departure(self, now: datetime) -> None:
-        """A leaver's unfinished chores from last week count as missed only once they've gone."""
-        prior = self.week_start - timedelta(weeks=1)
-        for uid, unit_id in list(self._data["missed"].items()):
-            if not uid.startswith(prior.isoformat()) or uid in self._data["carry"]:
-                continue
-            spec = next(
-                (s for s in self.house.items_for(unit_id, prior, self.previous_assignments) if s.uid == uid), None
-            )
-            if spec and (until := self._carry_until(unit_id, spec, now)):
-                del self._data["missed"][uid]
-                self._data["carry"][uid] = {"unit": unit_id, "until": until.isoformat(), "spec": _spec_data(spec)}
+        return datetime.combine(self.week_start + timedelta(weeks=1), time.min, now.tzinfo)
 
     def _expire_carry(self, now: datetime) -> bool:
         expired = False
@@ -343,9 +323,13 @@ class HouseManager:
             spec.due_date, spec.due_time or self.reminders.default_due, tzinfo=dt_util.get_default_time_zone()
         )
 
-    def tomorrow_assignments(self) -> dict[str, str]:
-        ws = self.house.week_start(self.today + timedelta(days=1))
-        return self.assignments if ws == self.week_start else self.house.assignments(ws, self.swaps_for(ws))
+    def weeks_ahead(self) -> dict[date, dict[str, str]]:
+        """Assignments for this week and the next two, for switch-day and evening-before rules."""
+        weeks = {self.week_start: self.assignments}
+        for n in (1, 2):
+            ws = self.week_start + timedelta(weeks=n)
+            weeks[ws] = self.house.assignments(ws, self.swaps_for(ws))
+        return weeks
 
     def swaps_for(self, week_start: date) -> list[tuple[str, str]]:
         return [tuple(p) for p in self._data["swaps"].get(week_start.isoformat(), [])]

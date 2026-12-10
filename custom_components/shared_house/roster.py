@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date, time, timedelta
 from typing import Any
 
@@ -253,38 +253,42 @@ class House:
         due: time | None,
         day: date,
         assignments: Mapping[str, str],
-        previous: Mapping[str, str] | None,
+        upcoming: Mapping[str, str] | None,
     ) -> str | None:
-        """Who does a daily chore on a given day. On switch day, chores due before the leaver
-        goes stay with them, and chores due before the arriver is back stay with last week's holder."""
+        """Who does a daily chore on a given day.
+
+        The week switches at the end of its last day. On that day a leaver keeps chores
+        due before they go, and an arriver takes chores due once they're back.
+        """
         holder = assignments.get(group_id)
         ws = self.week_start(day)
-        if day != ws or not previous or previous.get(group_id) in (None, holder):
+        if day != ws + timedelta(days=6) or not upcoming or upcoming.get(group_id) in (None, holder):
             return holder
-        outgoing = previous[group_id]
+        incoming, nxt = upcoming[group_id], ws + timedelta(weeks=1)
         at = due or time.max
-        leaves = self.departure(outgoing, ws)
-        if leaves:
-            return outgoing if at < leaves else holder
-        arrives = self.arrival(holder, ws)
-        return outgoing if arrives and at < arrives else holder
+        if leaves := self.departure(holder, nxt):
+            return holder if at < leaves else incoming
+        arrives = self.arrival(incoming, nxt)
+        return incoming if arrives and at >= arrives else holder
 
     def items_for(
         self,
         unit_id: str,
         today: date,
         assignments: Mapping[str, str],
-        previous: Mapping[str, str] | None = None,
+        upcoming: Mapping[str, str] | None = None,
     ) -> list[ItemSpec]:
         unit = self.unit(unit_id)
         if unit is None:
             return []
         ws = self.week_start(today)
+        last_day, nxt = ws + timedelta(days=6), ws + timedelta(weeks=1)
+        leaves = self.departure(unit_id, nxt)
         items: list[ItemSpec] = []
         for group in self.groups:
             for chore in group.chores:
                 if chore.frequency == "daily":
-                    if self.daily_holder(group.id, chore.due_time, today, assignments, previous) == unit_id:
+                    if self.daily_holder(group.id, chore.due_time, today, assignments, upcoming) == unit_id:
                         items.append(_spec(f"{ws}:{group.id}:{chore.id}:{today}", chore, today, group.id))
                 elif assignments.get(group.id) == unit_id and (
                     chore.frequency == "weekly"
@@ -292,37 +296,20 @@ class House:
                     or (chore.frequency == "monthly" and self.monthly_due(chore, ws))
                 ):
                     offset = 6 if chore.weekday is None else (chore.weekday - ws.weekday()) % 7
-                    items.append(_spec(f"{ws}:{group.id}:{chore.id}", chore, ws + timedelta(days=offset), group.id))
-        last_day = ws + timedelta(days=6)
-        prior = ws - timedelta(weeks=1)
-        for member in unit.members:
-            if not member.changeover_chores:
-                continue
-            prefix = f"{member.name}: " if len(unit.members) > 1 else ""
-            if member.leaves_at:
-                if today == ws and self.member_home(member, prior) and not self.member_home(member, ws):
-                    items.extend(
-                        ItemSpec(
-                            f"{prior}:changeover:{member.id}:{c.id}",
-                            prefix + c.name,
-                            today,
-                            member.leaves_at,
-                            c.done,
-                            "changeover",
-                            c.id,
-                            "changeover",
-                        )
-                        for c in member.changeover_chores
-                    )
-            elif (
-                today == last_day
-                and self.member_home(member, ws)
-                and not self.member_home(member, ws + timedelta(weeks=1))
-            ):
-                items.extend(
-                    _spec(f"{ws}:changeover:{member.id}:{c.id}", c, last_day, "changeover", prefix)
-                    for c in member.changeover_chores
-                )
+                    spec = _spec(f"{ws}:{group.id}:{chore.id}", chore, ws + timedelta(days=offset), group.id)
+                    if leaves and spec.due_date == last_day and (spec.due_time or time.max) > leaves:
+                        spec = replace(spec, due_time=leaves)
+                    items.append(spec)
+        if today == last_day:
+            for member in unit.members:
+                if not member.changeover_chores or not (
+                    self.member_home(member, ws) and not self.member_home(member, nxt)
+                ):
+                    continue
+                prefix = f"{member.name}: " if len(unit.members) > 1 else ""
+                for c in member.changeover_chores:
+                    spec = _spec(f"{ws}:changeover:{member.id}:{c.id}", c, last_day, "changeover", prefix)
+                    items.append(replace(spec, due_time=member.leaves_at) if member.leaves_at else spec)
         return sorted(items, key=lambda i: (i.due_date, i.due_time or time.max))
 
     def early_items_for(
@@ -330,27 +317,33 @@ class House:
         unit_id: str,
         today: date,
         now: time,
-        previous: Mapping[str, str] | None,
-        tonight: Mapping[str, str],
-        tomorrow: Mapping[str, str],
+        weeks: Mapping[date, Mapping[str, str]],
     ) -> list[ItemSpec]:
         """Tomorrow's daily chores that can be done this evening.
 
         They go to whoever does the chore tomorrow, if they're home tonight;
         otherwise (the night before someone arrives) to whoever does it today.
+        `weeks` maps week starts to assignments: this week, next week and the one after.
         """
-        home = self.present(self.week_start(today))
+        this_ws = self.week_start(today)
+        home = set(self.present(this_ws))
+        if today == this_ws + timedelta(days=6):
+            switch = this_ws + timedelta(weeks=1)
+            home -= {u.id for u in self.units if self.departure(u.id, switch)}
+            home |= {u.id for u in self.units if self.arrival(u.id, switch)}
         nxt = today + timedelta(days=1)
         ws = self.week_start(nxt)
-        before_tomorrow = tonight if ws != self.week_start(today) else previous
+        after = ws + timedelta(weeks=1)
         items = []
         for group in self.groups:
             for chore in group.chores:
                 if chore.frequency != "daily" or not chore.early_from or now < chore.early_from:
                     continue
-                holder = self.daily_holder(group.id, chore.due_time, nxt, tomorrow, before_tomorrow)
+                holder = self.daily_holder(group.id, chore.due_time, nxt, weeks[ws], weeks.get(after))
                 if holder not in home:
-                    holder = self.daily_holder(group.id, chore.due_time, today, tonight, previous)
+                    holder = self.daily_holder(
+                        group.id, chore.due_time, today, weeks[this_ws], weeks.get(this_ws + timedelta(weeks=1))
+                    )
                 if holder == unit_id:
                     items.append(
                         ItemSpec(

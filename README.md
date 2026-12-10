@@ -49,9 +49,9 @@ A sensor that's `unknown` or `unavailable` is ignored, and blips shorter than th
 
 ## Switch days
 
-Week-on/week-off members can set **Leaves on switch day around** and **Back on switch day around**. On the switch day, daily chores due before the leaver goes stay theirs (and their changeover jobs are due by then, rather than the night before); daily chores due before the arriver is back stay with whoever had the week before. Everything else follows the new week. Evening-before chores use the same rule. Without these times the week switches at midnight.
+The roster week switches at the end of its last day. Week-on/week-off members can set **Leaves on switch day around** and **Back on switch day around**. On the last day of their week a leaver keeps daily chores due before they go, and their changeover jobs and unfinished weekly chores are due by then; later chores go to next week's holder. On the day someone comes back, daily chores due from their arrival time are theirs. Evening-before chores follow the same rule. Without these times everything switches at midnight.
 
-Unfinished weekly, fortnightly and monthly chores don't vanish when the week ends: they stay on the same list marked "(from last week)". Someone leaving has until their leave time to finish them; someone staying has another week. Only then do they count as missed.
+Unfinished weekly, fortnightly and monthly chores of anyone still here next week don't vanish: they stay on their list marked "(from last week)" for another week before counting as missed. A leaver's unfinished chores count as missed when their week ends.
 
 ## Evening-before chores
 

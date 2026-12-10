@@ -306,8 +306,8 @@
             "unit": "Members in the same unit share one list and one turn. Pick an existing unit or type a new id (lowercase, no spaces).",
             "unit_name": "Optional display name for the unit, e.g. The Kidults.",
             "home_from": "Only for week-on/week-off: any roster week start when they're with you.",
-            "leaves_at": "Week on, week off only. Switch-day chores due before this stay theirs, and their changeover jobs are due by then.",
-            "arrives_at": "Week on, week off only. Switch-day chores due before this go to whoever had the week before."
+            "leaves_at": "Week on, week off only. On the last day of their week, chores due before this stay theirs (changeover jobs and unfinished weekly chores are due by then); later ones go to next week's holder.",
+            "arrives_at": "Week on, week off only. On the day they come back, chores due from this time are theirs."
           }
         }
       },
