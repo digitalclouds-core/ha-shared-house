@@ -168,3 +168,21 @@ async def test_leavers_unfinished_weekly_chore_is_missed_when_week_ends(hass, fr
     await move(hass, freezer, datetime(2026, 12, 14, 0, 0, 5, tzinfo=dt_util.get_time_zone(TZ)))
     assert manager._data["missed"].get(weekly.uid) == "noah"
     assert weekly.uid not in {s.uid for specs in manager.items.values() for s in specs}
+
+
+async def test_ticks_survive_a_week_start_change(hass, freezer, hass_admin_user):
+    manager = await carry_setup(hass, freezer, hass_admin_user, at(10, 9))
+    daily = next(s for s in manager.items["parents"] if s.frequency == "daily")
+    weekly = next(s for s in manager.items["noah"] if s.frequency == "weekly")
+    manager.async_set_done("parents", daily.uid, True, Context(user_id=hass_admin_user.id))
+    manager.async_set_done("noah", weekly.uid, True)
+    entry = hass.config_entries.async_entries(DOMAIN)[0]
+    hass.config_entries.async_update_entry(entry, options={**entry.options, "week_anchor": "2026-12-08"})
+    await hass.async_block_till_done()
+    manager = entry.runtime_data
+    by_chore = {(s.chore_id, s.due_date): s.uid for specs in manager.items.values() for s in specs}
+    new_daily = by_chore[(daily.chore_id, daily.due_date)]
+    assert new_daily != daily.uid and manager.is_done(new_daily)
+    assert manager._data["completions"][new_daily]["by"] == manager._data["completions"][daily.uid]["by"]
+    new_weekly = next(uid for (chore, _), uid in by_chore.items() if chore == weekly.chore_id)
+    assert manager.is_done(new_weekly)

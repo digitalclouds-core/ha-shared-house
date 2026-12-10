@@ -87,6 +87,7 @@ class HouseManager:
         self.hass = hass
         self.entry = entry
         self.house, self.reminders = build_house(entry)
+        self._switched_at: time | None = None
         self.jobs = JobBoard(self, *build_jobs(entry, self.house))
         self._store: Store[dict[str, Any]] = Store(hass, STORAGE_VERSION, f"{DOMAIN}.{entry.entry_id}")
         self._data: dict[str, Any] = {
@@ -152,7 +153,7 @@ class HouseManager:
         self._check_overdue(end_of_day=False)
         now = dt_util.now()
         self._evaluate_triggers(now)
-        if self._expire_carry(now):
+        if self._expire_carry(now) or self._switch_moment_passed(now):
             self._refresh()
             self._notify()
         self._open_early(now)
@@ -215,7 +216,7 @@ class HouseManager:
         self._starts = {}
         for group, chore in self._triggered_chores():
             state = self._data["triggers"].get(f"{group.id}:{chore.id}") or {}
-            holder = self.assignments.get(group.id)
+            holder = self.house.daily_holder(group.id, now.time(), self.today, self.assignments, self.next_assignments)
             if not state.get("uid") or holder not in items:
                 continue
             due = datetime.fromisoformat(state["due"])
@@ -247,6 +248,7 @@ class HouseManager:
                     specs.remove(spec)
                     items[target].append(spec)
         self.items = items
+        self._adopt_renamed_completions()
         current = {s.uid for specs in items.values() for s in specs}
         for uid, (unit_id, spec) in previous.items():
             if uid in current or self.is_done(uid):
@@ -270,6 +272,44 @@ class HouseManager:
                 },
             )
         self._save()
+
+    def _switch_moment_passed(self, now: datetime) -> bool:
+        """On the week's last day, re-allocate alert chores once a leaver goes or an arriver is back."""
+        if self.today != self.week_start + timedelta(days=6):
+            return False
+        switch = self.week_start + timedelta(weeks=1)
+        moments = [
+            t
+            for u in self.house.units
+            for t in (self.house.departure(u.id, switch), self.house.arrival(u.id, switch))
+            if t and t <= now.time()
+        ]
+        latest = max(moments, default=None)
+        if latest is None or self._switched_at == latest:
+            return False
+        self._switched_at = latest
+        return True
+
+    def _adopt_renamed_completions(self) -> None:
+        """Keep ticks when the roster week start changes and this week's chores get new ids:
+        a daily chore matches on chore and date, a weekly one on chore and being done this week."""
+        completions = self._data["completions"]
+        prefix = self.week_start.isoformat()
+        start = datetime.combine(self.week_start, time.min, dt_util.get_default_time_zone())
+        end = start + timedelta(weeks=1)
+        renamed: dict[str, list[dict[str, Any]]] = {}
+        for uid, rec in completions.items():
+            if not uid.startswith(prefix) and ":" in uid:
+                renamed.setdefault(uid.split(":", 1)[1], []).append(rec)
+        for specs in self.items.values():
+            for spec in specs:
+                if spec.uid in completions or not spec.uid.startswith(prefix):
+                    continue
+                daily = spec.frequency in ("daily", "early")
+                for rec in renamed.get(spec.uid.split(":", 1)[1], []):
+                    if daily or start <= datetime.fromisoformat(rec["at"]) < end:
+                        completions[spec.uid] = dict(rec)
+                        break
 
     def _carry_until(self, unit_id: str, spec: ItemSpec, now: datetime) -> datetime | None:
         """Unfinished weekly-type chores stay on the list for another week if their holder is still here."""
