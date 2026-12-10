@@ -51,6 +51,8 @@ A sensor that's `unknown` or `unavailable` is ignored, and blips shorter than th
 
 Week-on/week-off members can set **Leaves on switch day around** and **Back on switch day around**. On the switch day, daily chores due before the leaver goes stay theirs (and their changeover jobs are due by then, rather than the night before); daily chores due before the arriver is back stay with whoever had the week before. Everything else follows the new week. Evening-before chores use the same rule. Without these times the week switches at midnight.
 
+Unfinished weekly, fortnightly and monthly chores don't vanish when the week ends: they stay on the same list marked "(from last week)". Someone leaving has until their leave time to finish them; someone staying has another week. Only then do they count as missed.
+
 ## Evening-before chores
 
 A daily chore that's due early (Spotty's breakfast at 6am) can be done the night before. In the chore's timing, set **Can be done the evening before, from** (e.g. 18:00) and optionally an **Evening-before reminder** (e.g. 21:00). From that time tomorrow's chore shows on tonight's list as "… · for tomorrow"; ticking it covers the morning. The reminder goes to whoever is on tonight if it isn't done, even during quiet hours, since it's a time you chose. It goes to whoever has the chore tomorrow, as long as they are home tonight; the night before someone arrives, whoever has it tonight does it (and it shows as a cover).

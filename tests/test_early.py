@@ -141,3 +141,60 @@ def test_switch_day_departure_keeps_morning_chores_and_moves_changeover():
     assert all(s.uid.startswith("2026-12-21:changeover:noah:") for s in changeover)
     assert not [s for s in chores_on(h, "noah", date(2026, 12, 27)).values() if s.group_id == "changeover"]
     assert early_holder(h, date(2026, 12, 27), time(20)) == "noah"
+
+
+async def carry_setup(hass, freezer, hass_admin_user, start: datetime):
+    await hass.config.async_set_time_zone(TZ)
+    freezer.move_to(start)
+    hass.states.async_set("person.jake", "home", {"user_id": hass_admin_user.id})
+    hass.states.async_set("person.noah", "home")
+    for n in ("jake", "noah"):
+        async_mock_service(hass, "notify", f"mobile_app_{n}")
+    members = [m | {"leaves_at": "12:00"} if m["name"] == "Noah" else m for m in MEMBERS]
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        title="Home",
+        data={"week_anchor": "2026-12-07"},
+        options={"members": members, "groups": GROUPS, "changeover_chores": CHANGEOVER},
+    )
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    manager = entry.runtime_data
+    weekly = next(s for s in manager.items["noah"] if s.frequency == "weekly")
+    return manager, weekly
+
+
+async def test_unfinished_weekly_chore_waits_for_the_leaver(hass, freezer, hass_admin_user):
+    manager, weekly = await carry_setup(hass, freezer, hass_admin_user, at(13, 20))
+    await move(hass, freezer, datetime(2026, 12, 14, 0, 0, 5, tzinfo=dt_util.get_time_zone(TZ)))
+    carried = [s for s in manager.items["noah"] if s.uid == weekly.uid]
+    assert carried and carried[0].summary.endswith("(from last week)")
+    assert weekly.uid not in manager._data["missed"]
+    await move(hass, freezer, at(14, 9))
+    manager.async_set_done("noah", weekly.uid, True, Context(user_id=hass_admin_user.id))
+    await hass.async_block_till_done()
+    await move(hass, freezer, at(14, 12, 5))
+    assert weekly.uid not in manager._data["missed"]
+    assert manager.tallies(date(2026, 12, 7))["noah"]["done"] >= 1
+
+
+async def test_unfinished_weekly_chore_missed_once_they_leave(hass, freezer, hass_admin_user):
+    manager, weekly = await carry_setup(hass, freezer, hass_admin_user, at(13, 20))
+    await move(hass, freezer, datetime(2026, 12, 14, 0, 0, 5, tzinfo=dt_util.get_time_zone(TZ)))
+    await move(hass, freezer, at(14, 12, 1))
+    assert manager._data["missed"].get(weekly.uid) == "noah"
+    assert weekly.uid not in {s.uid for s in manager.items["noah"]}
+
+
+async def test_already_missed_chore_comes_back_before_departure(hass, freezer, hass_admin_user):
+    manager, _ = await carry_setup(hass, freezer, hass_admin_user, at(13, 20))
+    freezer.move_to(at(14, 6, 50))
+    manager._refresh()
+    last_week = manager.house.items_for("noah", date(2026, 12, 7), manager.previous_assignments)
+    weekly = next(s for s in last_week if s.frequency == "weekly")
+    manager._data["missed"][weekly.uid] = "noah"
+    manager._data["carry"].pop(weekly.uid, None)
+    manager._refresh()
+    assert weekly.uid in {s.uid for s in manager.items["noah"]}
+    assert weekly.uid not in manager._data["missed"]

@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Callable
 from dataclasses import dataclass, replace
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, time, timedelta
 from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
@@ -51,6 +51,35 @@ class OpenItem:
     spec: ItemSpec
 
 
+CARRIED = ("weekly", "fortnightly", "monthly")
+
+
+def _spec_data(spec: ItemSpec) -> dict[str, Any]:
+    return {
+        "uid": spec.uid,
+        "summary": spec.summary,
+        "due_date": spec.due_date.isoformat(),
+        "due_time": spec.due_time.isoformat() if spec.due_time else None,
+        "description": spec.description,
+        "group_id": spec.group_id,
+        "chore_id": spec.chore_id,
+        "frequency": spec.frequency,
+    }
+
+
+def _spec_from(data: dict[str, Any]) -> ItemSpec:
+    return ItemSpec(
+        uid=data["uid"],
+        summary=data["summary"] + " (from last week)",
+        due_date=date.fromisoformat(data["due_date"]),
+        due_time=time.fromisoformat(data["due_time"]) if data.get("due_time") else None,
+        description=data["description"],
+        group_id=data["group_id"],
+        chore_id=data["chore_id"],
+        frequency="carried",
+    )
+
+
 class HouseManager:
     """Owns the week's roster, completion history and reminders for one config entry."""
 
@@ -73,6 +102,7 @@ class HouseManager:
             "digest_day": None,
             "briefed": {},
             "evening": {},
+            "carry": {},
         }
         self._listeners: list[Callable[[], None]] = []
         self._warned: set[str] = set()
@@ -122,6 +152,9 @@ class HouseManager:
         self._check_overdue(end_of_day=False)
         now = dt_util.now()
         self._evaluate_triggers(now)
+        if self._expire_carry(now):
+            self._refresh()
+            self._notify()
         self._open_early(now)
         self._send_digest(now)
         self._process_reminders(now)
@@ -171,7 +204,7 @@ class HouseManager:
 
     @callback
     def _refresh(self, fire_events: bool = False) -> None:
-        previous = {s.uid: unit_id for unit_id, specs in self.items.items() for s in specs}
+        previous = {s.uid: (unit_id, s) for unit_id, specs in self.items.items() for s in specs}
         self.today = dt_util.now().date()
         self.week_start = self.house.week_start(self.today)
         self.assignments = self.house.assignments(self.week_start, self.swaps_for(self.week_start))
@@ -207,6 +240,11 @@ class HouseManager:
                 )
             )
             self._starts[state["uid"]] = datetime.fromisoformat(state["start"])
+        self._restore_missed_before_departure(now)
+        self._expire_carry(now)
+        for uid, rec in self._data["carry"].items():
+            if rec["unit"] in items and not any(s.uid == uid for s in items[rec["unit"]]):
+                items[rec["unit"]].append(_spec_from(rec["spec"]))
         for unit_id, specs in list(items.items()):
             for spec in list(specs):
                 target = self._data["reassigned"].get(spec.uid)
@@ -215,8 +253,13 @@ class HouseManager:
                     items[target].append(spec)
         self.items = items
         current = {s.uid for specs in items.values() for s in specs}
-        for uid, unit_id in previous.items():
-            if uid not in current and not self.is_done(uid):
+        for uid, (unit_id, spec) in previous.items():
+            if uid in current or self.is_done(uid):
+                continue
+            if until := self._carry_until(unit_id, spec, now):
+                self._data["carry"][uid] = {"unit": unit_id, "until": until.isoformat(), "spec": _spec_data(spec)}
+                items[unit_id].append(_spec_from(_spec_data(spec)))
+            else:
                 self._data["missed"][uid] = unit_id
         if fire_events and self._data["last_week"] != self.week_start.isoformat():
             last = self._data["last_week"]
@@ -232,6 +275,43 @@ class HouseManager:
                 },
             )
         self._save()
+
+    def _carry_until(self, unit_id: str, spec: ItemSpec, now: datetime) -> datetime | None:
+        """Unfinished weekly-type chores stay on the list: until a leaver goes, else for another week."""
+        if spec.frequency not in CARRIED or not spec.uid.startswith((self.week_start - timedelta(weeks=1)).isoformat()):
+            return None
+        if unit_id not in self.house.present(self.week_start):
+            leaves = self.house.departure(unit_id, self.week_start)
+            if leaves is None:
+                return None
+            until = datetime.combine(self.week_start, leaves, now.tzinfo)
+        else:
+            until = datetime.combine(self.week_start + timedelta(weeks=1), time.min, now.tzinfo)
+        return until if until > now else None
+
+    def _restore_missed_before_departure(self, now: datetime) -> None:
+        """A leaver's unfinished chores from last week count as missed only once they've gone."""
+        prior = self.week_start - timedelta(weeks=1)
+        for uid, unit_id in list(self._data["missed"].items()):
+            if not uid.startswith(prior.isoformat()) or uid in self._data["carry"]:
+                continue
+            spec = next(
+                (s for s in self.house.items_for(unit_id, prior, self.previous_assignments) if s.uid == uid), None
+            )
+            if spec and (until := self._carry_until(unit_id, spec, now)):
+                del self._data["missed"][uid]
+                self._data["carry"][uid] = {"unit": unit_id, "until": until.isoformat(), "spec": _spec_data(spec)}
+
+    def _expire_carry(self, now: datetime) -> bool:
+        expired = False
+        for uid, rec in list(self._data["carry"].items()):
+            if self.is_done(uid) and uid not in {s.uid for specs in self.items.values() for s in specs}:
+                del self._data["carry"][uid]
+            elif not self.is_done(uid) and now >= datetime.fromisoformat(rec["until"]):
+                del self._data["carry"][uid]
+                self._data["missed"][uid] = rec["unit"]
+                expired = True
+        return expired
 
     @callback
     def _check_overdue(self, end_of_day: bool) -> None:
