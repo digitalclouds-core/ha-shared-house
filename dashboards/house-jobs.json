@@ -1,0 +1,195 @@
+{
+  "views": [
+    {
+      "icon": "mdi:hammer-wrench",
+      "max_columns": 3,
+      "path": "jobs",
+      "sections": [
+        {
+          "cards": [
+            {
+              "badges": [
+                {
+                  "entity": "todo.shared_house_job_board",
+                  "show_icon": false,
+                  "show_state": true,
+                  "type": "entity"
+                }
+              ],
+              "heading": "Job board",
+              "icon": "mdi:clipboard-list-outline",
+              "type": "heading"
+            },
+            {
+              "content": "Tick a job to claim it. Tick one someone's on to join them and split the credit.",
+              "text_only": true,
+              "type": "markdown"
+            },
+            {
+              "entity": "todo.shared_house_job_board",
+              "hide_create": true,
+              "item_tap_action": "toggle",
+              "type": "todo-list"
+            }
+          ],
+          "type": "grid"
+        },
+        {
+          "cards": [
+            {
+              "badges": [
+                {
+                  "entity": "sensor.shared_house_noah_credit",
+                  "show_icon": true,
+                  "show_state": true,
+                  "type": "entity"
+                }
+              ],
+              "heading": "Noah's jobs",
+              "icon": "mdi:account",
+              "type": "heading"
+            },
+            {
+              "content": "Tick when done to send for sign-off. Grabbed one by mistake? Tap its name, then Delete to put it back on the board.",
+              "text_only": true,
+              "type": "markdown"
+            },
+            {
+              "entity": "todo.shared_house_noah_jobs",
+              "hide_create": true,
+              "item_tap_action": "edit",
+              "type": "todo-list"
+            }
+          ],
+          "type": "grid",
+          "visibility": [
+            {
+              "condition": "not",
+              "conditions": [
+                {
+                  "condition": "user",
+                  "users": [
+                    "<JAKE_USER_ID>"
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "cards": [
+            {
+              "badges": [
+                {
+                  "entity": "sensor.shared_house_jobs_saved",
+                  "name": "Saved",
+                  "show_icon": true,
+                  "show_state": true,
+                  "type": "entity"
+                }
+              ],
+              "heading": "The Kidults' jobs",
+              "icon": "mdi:account-group",
+              "type": "heading"
+            },
+            {
+              "type": "markdown",
+              "text_only": true,
+              "content": "Tick when done to send for sign-off. Grabbed one by mistake? Tap its name, then Delete to put it back on the board."
+            },
+            {
+              "entity": "todo.shared_house_the_kidults_jobs",
+              "hide_create": true,
+              "item_tap_action": "edit",
+              "type": "todo-list"
+            }
+          ],
+          "type": "grid",
+          "visibility": [
+            {
+              "condition": "not",
+              "conditions": [
+                {
+                  "condition": "user",
+                  "users": [
+                    "<NOAH_USER_ID>"
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "cards": [
+            {
+              "badges": [
+                {
+                  "entity": "todo.shared_house_job_approvals",
+                  "show_icon": false,
+                  "show_state": true,
+                  "type": "entity"
+                }
+              ],
+              "heading": "Sign-off",
+              "icon": "mdi:check-decagram-outline",
+              "type": "heading"
+            },
+            {
+              "content": "Tick to approve at full value. To send one back, tap its name, then Delete. Use the notification's Adjust button to change the amount.",
+              "text_only": true,
+              "type": "markdown"
+            },
+            {
+              "entity": "todo.shared_house_job_approvals",
+              "hide_create": true,
+              "item_tap_action": "edit",
+              "type": "todo-list"
+            }
+          ],
+          "type": "grid",
+          "visibility": [
+            {
+              "condition": "user",
+              "users": [
+                "<JAKE_USER_ID>"
+              ]
+            }
+          ]
+        },
+        {
+          "cards": [
+            {
+              "heading": "Credit",
+              "icon": "mdi:cash-multiple",
+              "type": "heading"
+            },
+            {
+              "entity": "sensor.shared_house_noah_credit",
+              "grid_options": {
+                "columns": 6
+              },
+              "name": "Noah",
+              "type": "tile"
+            },
+            {
+              "entity": "sensor.shared_house_jobs_saved",
+              "grid_options": {
+                "columns": 6
+              },
+              "name": "Saved by the Kidults",
+              "type": "tile"
+            },
+            {
+              "content": "{% set r = state_attr('sensor.shared_house_noah_credit', 'recent') or [] %}{% if r %}**Noah's recent credit**\n{% for e in r[:5] %}- {{ as_datetime(e.at).strftime('%-d %b') }}: {{ e.job_name or e.note }} {{ '%+.2f' | format(e.amount) }}\n{% endfor %}{% else %}No credit yet.{% endif %}",
+              "text_only": true,
+              "type": "markdown"
+            }
+          ],
+          "type": "grid"
+        }
+      ],
+      "title": "Jobs",
+      "type": "sections"
+    }
+  ]
+}

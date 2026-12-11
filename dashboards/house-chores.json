@@ -1,0 +1,591 @@
+{
+  "views": [
+    {
+      "icon": "mdi:checkbox-marked-circle-outline",
+      "max_columns": 3,
+      "path": "chores",
+      "sections": [
+        {
+          "cards": [
+            {
+              "badges": [
+                {
+                  "entity": "sensor.shared_house_management_this_week",
+                  "show_icon": true,
+                  "show_state": true,
+                  "type": "entity"
+                }
+              ],
+              "heading": "The Kidults",
+              "icon": "mdi:account-group",
+              "type": "heading"
+            },
+            {
+              "content": "{% set s = 'binary_sensor.shared_house_jake_home_this_week' %}{% set g = state_attr(s, 'groups') or [] %}**This week:** {{ g | join(', ') if g else 'nothing assigned' }}",
+              "text_only": true,
+              "type": "markdown"
+            },
+            {
+              "type": "markdown",
+              "content": "{% set d = state_attr('binary_sensor.shared_house_jake_home_this_week', 'duties') or [] %}{% set a = state_attr('sensor.shared_house_management_this_week', 'alerts') or [] %}{% set k = state_attr('sensor.shared_house_management_this_week', 'acknowledged') %}{% if d %}**Yours all week. No tick, just keep on top of them:**\n{% for x in d %}- {{ x }}\n{% endfor %}{% endif %}{% if a %}**The house will alert you when these are needed:**\n{% for x in a %}- {{ x }}\n{% endfor %}{% endif %}{% if k %}✅ Briefing seen by {{ k.by or 'phone' }}, {{ as_datetime(k.at).strftime('%a %-d %b %H:%M') }}{% endif %}",
+              "visibility": [
+                {
+                  "condition": "template",
+                  "value_template": "{{ (state_attr('binary_sensor.shared_house_jake_home_this_week', 'duties') or []) | count > 0 or (state_attr('sensor.shared_house_management_this_week', 'alerts') or []) | count > 0 }}"
+                }
+              ]
+            },
+            {
+              "type": "shortcut",
+              "label": "Got it: I've seen this week's chores",
+              "icon": "mdi:check-circle-outline",
+              "tap_action": {
+                "action": "perform-action",
+                "perform_action": "shared_house.acknowledge_week",
+                "data": {
+                  "unit": "management"
+                }
+              },
+              "visibility": [
+                {
+                  "condition": "template",
+                  "value_template": "{{ state_attr('sensor.shared_house_management_this_week', 'acknowledged') is none and (state_attr('sensor.shared_house_management_this_week', 'groups') or []) | count > 0 }}"
+                }
+              ]
+            },
+            {
+              "display_order": "duedate_asc",
+              "entity": "todo.shared_house_management_chores",
+              "hide_create": true,
+              "item_tap_action": "toggle",
+              "type": "todo-list"
+            }
+          ],
+          "type": "grid",
+          "visibility": [
+            {
+              "condition": "user",
+              "users": [
+                "<JAKE_USER_ID>"
+              ]
+            }
+          ]
+        },
+        {
+          "cards": [
+            {
+              "badges": [
+                {
+                  "entity": "sensor.shared_house_noah_this_week",
+                  "show_icon": true,
+                  "show_state": true,
+                  "type": "entity"
+                }
+              ],
+              "heading": "Noah",
+              "icon": "mdi:account",
+              "type": "heading"
+            },
+            {
+              "content": "{% set s = 'binary_sensor.shared_house_noah_home_this_week' %}{% set g = state_attr(s, 'groups') or [] %}{% if is_state(s, 'on') %}**This week:** {{ g | join(', ') if g else 'nothing assigned' }}{% else %}{% set back = as_datetime(state_attr(s, 'week_start')) + timedelta(days=6) %}**Away this week.** Back {{ back.strftime('%a %-d %b') }} evening.{% endif %}",
+              "text_only": true,
+              "type": "markdown"
+            },
+            {
+              "type": "markdown",
+              "content": "{% set d = state_attr('binary_sensor.shared_house_noah_home_this_week', 'duties') or [] %}{% set a = state_attr('sensor.shared_house_noah_this_week', 'alerts') or [] %}{% set k = state_attr('sensor.shared_house_noah_this_week', 'acknowledged') %}{% if d %}**Yours all week. No tick, just keep on top of them:**\n{% for x in d %}- {{ x }}\n{% endfor %}{% endif %}{% if a %}**The house will alert you when these are needed:**\n{% for x in a %}- {{ x }}\n{% endfor %}{% endif %}{% if k %}✅ Briefing seen by {{ k.by or 'phone' }}, {{ as_datetime(k.at).strftime('%a %-d %b %H:%M') }}{% endif %}",
+              "visibility": [
+                {
+                  "condition": "state",
+                  "entity": "binary_sensor.shared_house_noah_home_this_week",
+                  "state": "on"
+                },
+                {
+                  "condition": "template",
+                  "value_template": "{{ (state_attr('binary_sensor.shared_house_noah_home_this_week', 'duties') or []) | count > 0 or (state_attr('sensor.shared_house_noah_this_week', 'alerts') or []) | count > 0 }}"
+                }
+              ]
+            },
+            {
+              "type": "shortcut",
+              "label": "Got it: I've seen this week's chores",
+              "icon": "mdi:check-circle-outline",
+              "tap_action": {
+                "action": "perform-action",
+                "perform_action": "shared_house.acknowledge_week",
+                "data": {
+                  "unit": "noah"
+                }
+              },
+              "visibility": [
+                {
+                  "condition": "state",
+                  "entity": "binary_sensor.shared_house_noah_home_this_week",
+                  "state": "on"
+                },
+                {
+                  "condition": "template",
+                  "value_template": "{{ state_attr('sensor.shared_house_noah_this_week', 'acknowledged') is none and (state_attr('sensor.shared_house_noah_this_week', 'groups') or []) | count > 0 }}"
+                }
+              ]
+            },
+            {
+              "display_order": "duedate_asc",
+              "entity": "todo.shared_house_noah_chores",
+              "hide_create": true,
+              "item_tap_action": "toggle",
+              "type": "todo-list"
+            }
+          ],
+          "type": "grid",
+          "visibility": [
+            {
+              "condition": "user",
+              "users": [
+                "<NOAH_USER_ID>"
+              ]
+            }
+          ]
+        },
+        {
+          "type": "grid",
+          "visibility": [
+            {
+              "condition": "not",
+              "conditions": [
+                {
+                  "condition": "user",
+                  "users": [
+                    "<JAKE_USER_ID>",
+                    "<NOAH_USER_ID>"
+                  ]
+                }
+              ]
+            }
+          ],
+          "cards": [
+            {
+              "type": "heading",
+              "heading": "Whose chores?",
+              "icon": "mdi:gesture-tap"
+            },
+            {
+              "type": "markdown",
+              "text_only": true,
+              "content": "Tap a name at the top to see that list."
+            }
+          ]
+        },
+        {
+          "cards": [
+            {
+              "heading": "This week",
+              "icon": "mdi:calendar-week",
+              "type": "heading"
+            },
+            {
+              "entity": "sensor.shared_house_kitchen",
+              "grid_options": {
+                "columns": 6
+              },
+              "icon": "mdi:silverware-fork-knife",
+              "name": "Kitchen",
+              "type": "tile"
+            },
+            {
+              "entity": "sensor.shared_house_spotty_bathrooms_bins",
+              "grid_options": {
+                "columns": 6
+              },
+              "icon": "mdi:cat",
+              "name": "Spotty, Bathrooms & Bins",
+              "type": "tile"
+            },
+            {
+              "entity": "binary_sensor.shared_house_noah_home_this_week",
+              "grid_options": {
+                "columns": 12
+              },
+              "icon": "mdi:home-account",
+              "name": "Noah home this week",
+              "type": "tile"
+            }
+          ],
+          "type": "grid"
+        }
+      ],
+      "title": "Chores",
+      "type": "sections",
+      "badges": [
+        {
+          "type": "shortcut",
+          "text": "The Kidults",
+          "icon": "mdi:account-group",
+          "tap_action": {
+            "action": "navigate",
+            "navigation_path": "/house-chores/kidults"
+          }
+        },
+        {
+          "type": "shortcut",
+          "text": "Noah",
+          "icon": "mdi:account",
+          "tap_action": {
+            "action": "navigate",
+            "navigation_path": "/house-chores/noah"
+          }
+        }
+      ]
+    },
+    {
+      "icon": "mdi:calendar-month",
+      "max_columns": 2,
+      "path": "roster",
+      "sections": [
+        {
+          "cards": [
+            {
+              "heading": "Roster",
+              "icon": "mdi:calendar-month",
+              "type": "heading"
+            },
+            {
+              "content": "Each week shows who holds which group. To change a week, add an all-day event called **Noah away** or **Noah home** covering it (most of the week counts). Delete the event to undo.",
+              "text_only": true,
+              "type": "markdown"
+            },
+            {
+              "add_event_style": "below",
+              "entities": [
+                "calendar.shared_house_roster"
+              ],
+              "grid_options": {
+                "columns": "full"
+              },
+              "initial_view": "dayGridMonth",
+              "show_add_event": true,
+              "type": "calendar"
+            }
+          ],
+          "column_span": 2,
+          "type": "grid"
+        }
+      ],
+      "title": "Roster",
+      "type": "sections"
+    },
+    {
+      "icon": "mdi:shield-account",
+      "max_columns": 3,
+      "path": "admin",
+      "sections": [
+        {
+          "cards": [
+            {
+              "heading": "This week's tallies",
+              "icon": "mdi:scoreboard",
+              "type": "heading"
+            },
+            {
+              "entities": [
+                {
+                  "entity": "sensor.shared_house_management_this_week",
+                  "name": "Done"
+                },
+                {
+                  "attribute": "open",
+                  "entity": "sensor.shared_house_management_this_week",
+                  "name": "Still open",
+                  "type": "attribute"
+                },
+                {
+                  "attribute": "missed",
+                  "entity": "sensor.shared_house_management_this_week",
+                  "name": "Missed",
+                  "type": "attribute"
+                },
+                {
+                  "attribute": "covered_for_others",
+                  "entity": "sensor.shared_house_management_this_week",
+                  "name": "Covered for others",
+                  "type": "attribute"
+                },
+                {
+                  "attribute": "covered_by_others",
+                  "entity": "sensor.shared_house_management_this_week",
+                  "name": "Covered by others",
+                  "type": "attribute"
+                }
+              ],
+              "title": "The Kidults",
+              "type": "entities"
+            },
+            {
+              "entities": [
+                {
+                  "entity": "sensor.shared_house_noah_this_week",
+                  "name": "Done"
+                },
+                {
+                  "attribute": "open",
+                  "entity": "sensor.shared_house_noah_this_week",
+                  "name": "Still open",
+                  "type": "attribute"
+                },
+                {
+                  "attribute": "missed",
+                  "entity": "sensor.shared_house_noah_this_week",
+                  "name": "Missed",
+                  "type": "attribute"
+                },
+                {
+                  "attribute": "covered_for_others",
+                  "entity": "sensor.shared_house_noah_this_week",
+                  "name": "Covered for others",
+                  "type": "attribute"
+                },
+                {
+                  "attribute": "covered_by_others",
+                  "entity": "sensor.shared_house_noah_this_week",
+                  "name": "Covered by others",
+                  "type": "attribute"
+                }
+              ],
+              "title": "Noah",
+              "type": "entities"
+            }
+          ],
+          "type": "grid"
+        },
+        {
+          "cards": [
+            {
+              "heading": "Noah's list",
+              "icon": "mdi:account",
+              "type": "heading"
+            },
+            {
+              "content": "Ticking an item here counts as a cover by you.",
+              "text_only": true,
+              "type": "markdown"
+            },
+            {
+              "display_order": "duedate_asc",
+              "entity": "todo.shared_house_noah_chores",
+              "hide_create": true,
+              "item_tap_action": "toggle",
+              "type": "todo-list"
+            }
+          ],
+          "type": "grid"
+        },
+        {
+          "cards": [
+            {
+              "heading": "Controls",
+              "icon": "mdi:tune",
+              "type": "heading"
+            },
+            {
+              "grid_options": {
+                "columns": 12
+              },
+              "icon": "mdi:swap-horizontal",
+              "label": "Swap groups this week",
+              "tap_action": {
+                "action": "perform-action",
+                "confirmation": {
+                  "text": "Swap the Kidults' and Noah's groups for the rest of this week?"
+                },
+                "data": {
+                  "unit_a": "management",
+                  "unit_b": "noah"
+                },
+                "perform_action": "shared_house.swap"
+              },
+              "type": "shortcut"
+            },
+            {
+              "grid_options": {
+                "columns": 12
+              },
+              "icon": "mdi:cog",
+              "label": "Roster settings",
+              "tap_action": {
+                "action": "navigate",
+                "navigation_path": "/config/integrations/integration/shared_house"
+              },
+              "type": "shortcut"
+            },
+            {
+              "grid_options": {
+                "columns": 12
+              },
+              "icon": "mdi:calendar-edit",
+              "label": "Roster calendar",
+              "tap_action": {
+                "action": "navigate",
+                "navigation_path": "/house-chores/roster"
+              },
+              "type": "shortcut"
+            }
+          ],
+          "type": "grid"
+        }
+      ],
+      "title": "Admin",
+      "type": "sections",
+      "visible": [
+        {
+          "user": "<JAKE_USER_ID>"
+        }
+      ]
+    },
+    {
+      "title": "The Kidults",
+      "path": "kidults",
+      "type": "sections",
+      "max_columns": 2,
+      "subview": true,
+      "back_path": "/house-chores/chores",
+      "sections": [
+        {
+          "type": "grid",
+          "cards": [
+            {
+              "badges": [
+                {
+                  "entity": "sensor.shared_house_management_this_week",
+                  "show_icon": true,
+                  "show_state": true,
+                  "type": "entity"
+                }
+              ],
+              "heading": "The Kidults",
+              "icon": "mdi:account-group",
+              "type": "heading"
+            },
+            {
+              "content": "{% set s = 'binary_sensor.shared_house_jake_home_this_week' %}{% set g = state_attr(s, 'groups') or [] %}**This week:** {{ g | join(', ') if g else 'nothing assigned' }}",
+              "text_only": true,
+              "type": "markdown"
+            },
+            {
+              "type": "markdown",
+              "content": "{% set d = state_attr('binary_sensor.shared_house_jake_home_this_week', 'duties') or [] %}{% set a = state_attr('sensor.shared_house_management_this_week', 'alerts') or [] %}{% set k = state_attr('sensor.shared_house_management_this_week', 'acknowledged') %}{% if d %}**Yours all week. No tick, just keep on top of them:**\n{% for x in d %}- {{ x }}\n{% endfor %}{% endif %}{% if a %}**The house will alert you when these are needed:**\n{% for x in a %}- {{ x }}\n{% endfor %}{% endif %}{% if k %}✅ Briefing seen by {{ k.by or 'phone' }}, {{ as_datetime(k.at).strftime('%a %-d %b %H:%M') }}{% endif %}",
+              "visibility": [
+                {
+                  "condition": "template",
+                  "value_template": "{{ (state_attr('binary_sensor.shared_house_jake_home_this_week', 'duties') or []) | count > 0 or (state_attr('sensor.shared_house_management_this_week', 'alerts') or []) | count > 0 }}"
+                }
+              ]
+            },
+            {
+              "type": "shortcut",
+              "label": "Got it: I've seen this week's chores",
+              "icon": "mdi:check-circle-outline",
+              "tap_action": {
+                "action": "perform-action",
+                "perform_action": "shared_house.acknowledge_week",
+                "data": {
+                  "unit": "management"
+                }
+              },
+              "visibility": [
+                {
+                  "condition": "template",
+                  "value_template": "{{ state_attr('sensor.shared_house_management_this_week', 'acknowledged') is none and (state_attr('sensor.shared_house_management_this_week', 'groups') or []) | count > 0 }}"
+                }
+              ]
+            },
+            {
+              "display_order": "duedate_asc",
+              "entity": "todo.shared_house_management_chores",
+              "hide_create": true,
+              "item_tap_action": "toggle",
+              "type": "todo-list"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "title": "Noah",
+      "path": "noah",
+      "type": "sections",
+      "max_columns": 2,
+      "subview": true,
+      "back_path": "/house-chores/chores",
+      "sections": [
+        {
+          "type": "grid",
+          "cards": [
+            {
+              "badges": [
+                {
+                  "entity": "sensor.shared_house_noah_this_week",
+                  "show_icon": true,
+                  "show_state": true,
+                  "type": "entity"
+                }
+              ],
+              "heading": "Noah",
+              "icon": "mdi:account",
+              "type": "heading"
+            },
+            {
+              "content": "{% set s = 'binary_sensor.shared_house_noah_home_this_week' %}{% set g = state_attr(s, 'groups') or [] %}{% if is_state(s, 'on') %}**This week:** {{ g | join(', ') if g else 'nothing assigned' }}{% else %}{% set back = as_datetime(state_attr(s, 'week_start')) + timedelta(days=6) %}**Away this week.** Back {{ back.strftime('%a %-d %b') }} evening.{% endif %}",
+              "text_only": true,
+              "type": "markdown"
+            },
+            {
+              "type": "markdown",
+              "content": "{% set d = state_attr('binary_sensor.shared_house_noah_home_this_week', 'duties') or [] %}{% set a = state_attr('sensor.shared_house_noah_this_week', 'alerts') or [] %}{% set k = state_attr('sensor.shared_house_noah_this_week', 'acknowledged') %}{% if d %}**Yours all week. No tick, just keep on top of them:**\n{% for x in d %}- {{ x }}\n{% endfor %}{% endif %}{% if a %}**The house will alert you when these are needed:**\n{% for x in a %}- {{ x }}\n{% endfor %}{% endif %}{% if k %}✅ Briefing seen by {{ k.by or 'phone' }}, {{ as_datetime(k.at).strftime('%a %-d %b %H:%M') }}{% endif %}",
+              "visibility": [
+                {
+                  "condition": "state",
+                  "entity": "binary_sensor.shared_house_noah_home_this_week",
+                  "state": "on"
+                },
+                {
+                  "condition": "template",
+                  "value_template": "{{ (state_attr('binary_sensor.shared_house_noah_home_this_week', 'duties') or []) | count > 0 or (state_attr('sensor.shared_house_noah_this_week', 'alerts') or []) | count > 0 }}"
+                }
+              ]
+            },
+            {
+              "type": "shortcut",
+              "label": "Got it: I've seen this week's chores",
+              "icon": "mdi:check-circle-outline",
+              "tap_action": {
+                "action": "perform-action",
+                "perform_action": "shared_house.acknowledge_week",
+                "data": {
+                  "unit": "noah"
+                }
+              },
+              "visibility": [
+                {
+                  "condition": "state",
+                  "entity": "binary_sensor.shared_house_noah_home_this_week",
+                  "state": "on"
+                },
+                {
+                  "condition": "template",
+                  "value_template": "{{ state_attr('sensor.shared_house_noah_this_week', 'acknowledged') is none and (state_attr('sensor.shared_house_noah_this_week', 'groups') or []) | count > 0 }}"
+                }
+              ]
+            },
+            {
+              "display_order": "duedate_asc",
+              "entity": "todo.shared_house_noah_chores",
+              "hide_create": true,
+              "item_tap_action": "toggle",
+              "type": "todo-list"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

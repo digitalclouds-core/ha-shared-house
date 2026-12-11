@@ -200,3 +200,12 @@ async def test_week_briefing_lists_duties_and_records_got_it(hass, setup, freeze
     assert hass.states.get("sensor.home_jake_tanya_this_week").attributes["acknowledged"]["by"] == "Jake"
     await tick(hass, freezer, at(15, 7, 31))
     assert len([c for c in jake if c.data["title"].startswith("This week: ")]) == 1
+
+
+async def test_acknowledge_week_service(hass, setup, hass_admin_user) -> None:
+    await hass.services.async_call(
+        "shared_house", "acknowledge_week", {}, blocking=True, context=Context(user_id=hass_admin_user.id)
+    )
+    assert hass.states.get("sensor.home_jake_tanya_this_week").attributes["acknowledged"]["by"] == "Jake"
+    await hass.services.async_call("shared_house", "acknowledge_week", {"unit": "noah"}, blocking=True)
+    assert hass.states.get("sensor.home_noah_this_week").attributes["acknowledged"]["by"] is None

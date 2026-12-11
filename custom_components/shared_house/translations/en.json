@@ -278,6 +278,20 @@
           "description": "Only this Shared House."
         }
       }
+    },
+    "acknowledge_week": {
+      "name": "Acknowledge the week",
+      "description": "Records that a unit has seen this week's chores, as the briefing's Got it button does.",
+      "fields": {
+        "unit": {
+          "name": "Unit",
+          "description": "Unit or member id. Defaults to whoever runs the action."
+        },
+        "config_entry_id": {
+          "name": "Config entry",
+          "description": "Only this Shared House."
+        }
+      }
     }
   },
   "config_subentries": {

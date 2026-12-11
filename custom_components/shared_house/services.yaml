@@ -185,3 +185,13 @@ log_hours:
       selector:
         config_entry:
           integration: shared_house
+acknowledge_week:
+  fields:
+    unit:
+      example: noah
+      selector:
+        text:
+    config_entry_id:
+      selector:
+        config_entry:
+          integration: shared_house

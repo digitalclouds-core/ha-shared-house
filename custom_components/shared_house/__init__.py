@@ -60,6 +60,7 @@ JOB_SCHEMA = vol.Schema(
         vol.Optional("config_entry_id"): cv.string,
     }
 )
+ACK_SCHEMA = vol.Schema({vol.Optional("unit"): cv.string, vol.Optional("config_entry_id"): cv.string})
 CREDIT_SCHEMA = vol.Schema(
     {
         vol.Required("member"): cv.string,
@@ -238,6 +239,16 @@ def _register_services(hass: HomeAssistant) -> None:
     for name in ("claim_job", "release_job", "complete_job", "log_hours", "approve_job", "reject_job"):
         hass.services.async_register(DOMAIN, name, job_action, JOB_SCHEMA)
     hass.services.async_register(DOMAIN, "adjust_credit", adjust_credit, CREDIT_SCHEMA)
+
+    async def acknowledge_week(call: ServiceCall) -> None:
+        for manager in _managers(hass, call.data.get("config_entry_id")):
+            who = call.data.get("unit") or manager.member_for_user(call.context.user_id)
+            unit = manager.house.unit(who or "") or manager.house.unit_of(who or "")
+            if unit is None:
+                raise ServiceValidationError("Pick a unit, or run this as a house member")
+            manager.async_acknowledge(unit.id, call.context)
+
+    hass.services.async_register(DOMAIN, "acknowledge_week", acknowledge_week, ACK_SCHEMA)
     hass.services.async_register(DOMAIN, SERVICE_COMPLETE_CHORE, complete_chore, COMPLETE_SCHEMA)
     hass.services.async_register(DOMAIN, SERVICE_SWAP, swap, SWAP_SCHEMA)
     hass.services.async_register(DOMAIN, SERVICE_REASSIGN, reassign, REASSIGN_SCHEMA)
