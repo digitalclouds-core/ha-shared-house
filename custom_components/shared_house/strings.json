@@ -292,6 +292,20 @@
           "description": "Only this Shared House."
         }
       }
+    },
+    "reopen_job": {
+      "name": "Undo a finished job",
+      "description": "Reverses the last sign-off of a job (its credit or saving, kept in the record) and puts it back on the board. Approver only.",
+      "fields": {
+        "job": {
+          "name": "Job",
+          "description": "Job id, e.g. mow."
+        },
+        "config_entry_id": {
+          "name": "Config entry",
+          "description": "Only this Shared House."
+        }
+      }
     }
   },
   "config_subentries": {

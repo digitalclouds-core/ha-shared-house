@@ -195,3 +195,14 @@ acknowledge_week:
       selector:
         config_entry:
           integration: shared_house
+reopen_job:
+  fields:
+    job:
+      required: true
+      example: mow
+      selector:
+        text:
+    config_entry_id:
+      selector:
+        config_entry:
+          integration: shared_house

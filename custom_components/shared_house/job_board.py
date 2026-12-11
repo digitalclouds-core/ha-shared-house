@@ -391,6 +391,30 @@ class JobBoard:
         self._fire("approved", job, members=doers, amount=round(sum(shares.values()), 2), auto=auto)
         self._changed()
 
+    def reopen(self, job_id: str, by: str | None) -> None:
+        """Undo the last sign-off: reverse its credit (or saving) and put the job back on the board."""
+        job, st = self._job(job_id), self.state(job_id)
+        self._check_approver(by)
+        if st["status"] is not None:
+            raise ServiceValidationError(f"“{job.name}” is still on the board")
+        done = [e for e in self.ledger if e.get("job") == job.id and e.get("kind") in ("job", "saved")]
+        live = [e for e in done if not e.get("reversed") and e["amount"] > 0]
+        if not live:
+            raise ServiceValidationError(f"“{job.name}” has no sign-off to undo")
+        last = max(e["at"] for e in live)
+        now = dt_util.now().isoformat(timespec="seconds")
+        for entry in [e for e in live if e["at"] == last]:
+            entry["reversed"] = now
+            self.ledger.append(
+                entry | {"id": uuid4().hex[:12], "at": now, "amount": -entry["amount"], "note": "undone", "by": by}
+            )
+        earlier = sorted({e["at"][:10] for e in live if e["at"] != last})
+        st.update(status="open", claimants=[], claimed_at=None, hours={}, last_done=earlier[-1] if earlier else None)
+        if not st.get("opened"):
+            st["opened"] = self.manager.today.isoformat()
+        self._fire("reopened", job)
+        self._changed()
+
     def reject(self, job_id: str, by: str | None, reason: str | None = None) -> None:
         job, st = self._job(job_id), self.state(job_id)
         if st["status"] != "pending":

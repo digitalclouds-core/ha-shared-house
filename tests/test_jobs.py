@@ -411,3 +411,32 @@ async def test_ticking_your_own_claim_again_lets_it_go(hass, house):
     await tick_todo(hass, "todo.home_job_board", "mow", users["lucas"])
     mow = next(i for i in await items(hass, "todo.home_job_board") if i["uid"] == "mow")
     assert "on it" not in mow.get("description", "")
+
+
+async def test_reopen_undoes_a_sign_off(hass, house):
+    _, users, _ = house
+    await tick_todo(hass, "todo.home_job_board", "wash_the_bins", users["lucas"])
+    await tick_todo(hass, "todo.home_lucas_jobs", "wash_the_bins", users["lucas"])
+    assert float(hass.states.get("sensor.home_lucas_credit").state) == 10
+    with pytest.raises(ServiceValidationError, match="Only Jake"):
+        await hass.services.async_call(
+            DOMAIN, "reopen_job", {"job": "wash_the_bins"}, blocking=True, context=ctx(users["lucas"])
+        )
+    await hass.services.async_call(
+        DOMAIN, "reopen_job", {"job": "wash_the_bins"}, blocking=True, context=ctx(users["jake"])
+    )
+    assert float(hass.states.get("sensor.home_lucas_credit").state) == 0
+    assert "wash_the_bins" in [i["uid"] for i in await items(hass, "todo.home_job_board")]
+    with pytest.raises(ServiceValidationError, match="still on the board"):
+        await hass.services.async_call(
+            DOMAIN, "reopen_job", {"job": "wash_the_bins"}, blocking=True, context=ctx(users["jake"])
+        )
+
+    await hass.services.async_call(
+        DOMAIN, "complete_job", {"job": "clean_the_gutters"}, blocking=True, context=ctx(users["jake"])
+    )
+    assert float(hass.states.get("sensor.home_jobs_saved").state) == 60
+    await hass.services.async_call(
+        DOMAIN, "reopen_job", {"job": "clean_the_gutters"}, blocking=True, context=ctx(users["jake"])
+    )
+    assert float(hass.states.get("sensor.home_jobs_saved").state) == 0

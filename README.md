@@ -99,6 +99,7 @@ Paid house jobs, separate from chores: maintenance, repairs, garden work, anythi
 - `shared_house.log_hours` (`job`, `hours`, optional `member`): logs actual hours on a finished hourly job.
 - `shared_house.approve_job` (`job`, optional `amount`) and `reject_job` (`job`, optional `reason`): sign-off, approver only.
 - `shared_house.acknowledge_week` (optional `unit`, defaulting to the caller's): records that a unit has seen this week's chores, as the briefing's Got it button does.
+- `shared_house.reopen_job` (`job`): undoes the last sign-off of a job, reversing its credit or saving (both stay in the ledger), and puts it back on the board. Approver only.
 - `shared_house.adjust_credit` (`member`, `amount`, `note`): a ledger entry outside any job; negative takes credit away.
 
 ## Events

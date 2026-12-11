@@ -227,6 +227,8 @@ def _register_services(hass: HomeAssistant) -> None:
                 board.log_hours(job, who, call.data["hours"])
             case "approve_job":
                 board.approve(job, manager.member_for_user(call.context.user_id), call.data.get("amount"))
+            case "reopen_job":
+                board.reopen(job, manager.member_for_user(call.context.user_id))
             case "reject_job":
                 board.reject(job, manager.member_for_user(call.context.user_id), call.data.get("reason"))
 
@@ -236,7 +238,7 @@ def _register_services(hass: HomeAssistant) -> None:
             call.data["member"], call.data["amount"], call.data["note"], manager.member_for_user(call.context.user_id)
         )
 
-    for name in ("claim_job", "release_job", "complete_job", "log_hours", "approve_job", "reject_job"):
+    for name in ("claim_job", "release_job", "complete_job", "log_hours", "approve_job", "reject_job", "reopen_job"):
         hass.services.async_register(DOMAIN, name, job_action, JOB_SCHEMA)
     hass.services.async_register(DOMAIN, "adjust_credit", adjust_credit, CREDIT_SCHEMA)
 
